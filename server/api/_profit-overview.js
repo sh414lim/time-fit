@@ -12,6 +12,14 @@ const sum = (rows, field) => rows.reduce((total, row) => total + Number(row[fiel
 const ratio = (value, base) => base ? Math.round((value / base) * 1000) / 10 : null;
 const todayInSeoul = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(now);
 
+export function monthDateBounds(from, to) {
+  const [year, month] = to.slice(0, 7).split('-').map(Number);
+  return {
+    from: `${from.slice(0, 7)}-01`,
+    to: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
+  };
+}
+
 export function profitSnapshotKey({ from, to, groupBy = 'day' }) {
   return `${PROFIT_CALCULATION_VERSION}:${groupBy}:${from}:${to}`;
 }
@@ -106,8 +114,7 @@ export function buildProfitOverview({ from, to, facts = [], salesRows = [], payr
 }
 
 async function loadProfitInputs({ organizationId, from, to }) {
-  const monthFrom = `${from.slice(0, 7)}-01`;
-  const monthTo = `${to.slice(0, 7)}-31`;
+  const { from: monthFrom, to: monthTo } = monthDateBounds(from, to);
   const today = todayInSeoul();
   const expectedDataTo = to < today ? to : today;
   const [facts, salesRows, payrollDrafts, attendanceRecords, runRows, salesConnections] = await Promise.all([

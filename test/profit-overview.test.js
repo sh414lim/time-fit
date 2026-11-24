@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { classifyGranterProfitFact, granterRowToFinanceFact } from '../server/api/_profit-store.js';
-import { buildProfitOverview, profitSnapshotKey } from '../server/api/_profit-overview.js';
+import { buildProfitOverview, monthDateBounds, profitSnapshotKey } from '../server/api/_profit-overview.js';
+
+test('월별 손익 조회는 실제 월말 날짜를 사용한다', () => {
+  assert.deepEqual(monthDateBounds('2026-11-01', '2026-11-30'), { from: '2026-11-01', to: '2026-11-30' });
+  assert.deepEqual(monthDateBounds('2026-02-01', '2026-02-28'), { from: '2026-02-01', to: '2026-02-28' });
+  assert.deepEqual(monthDateBounds('2028-02-01', '2028-02-29'), { from: '2028-02-01', to: '2028-02-29' });
+  assert.deepEqual(monthDateBounds('2026-12-15', '2027-01-10'), { from: '2026-12-01', to: '2027-01-31' });
+});
 
 test('Granter 지출을 손익 버킷으로 안전하게 분류한다', () => {
   assert.deepEqual(classifyGranterProfitFact({ direction: 'out', isIncluded: true, isClassified: true, categoryId: 1, category: '식자재비' }), { profitBucket: 'purchase_cost', includeInProfit: true, provisional: false });
