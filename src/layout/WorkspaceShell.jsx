@@ -4,15 +4,34 @@ import { groupWorkspaceNavigation } from './navigationModel.js';
 const SIDEBAR_PREF = 'timefit-v10/sidebar';
 const NARROW = '(max-width: 760px)';
 
-function WorkspaceNav({ mode, items, groups, active, onNavigate }) {
+function WorkspaceNav({ mode, items, groups, active, onNavigate, subsections = {}, activeSubsection, onSelectSubsection }) {
   const { home, sections } = mode === 'manager' ? groupWorkspaceNavigation(items, groups) : { home: items, sections: [] };
-  const renderButton = ([id, label, icon]) => (
-    <button key={id} type="button" className={active === id ? 'active' : ''}
-      aria-current={active === id ? 'page' : undefined} aria-label={label} title={label}
-      onClick={() => onNavigate(id)}>
-      <i aria-hidden="true">{icon}</i><span>{label}</span>
-    </button>
-  );
+  const renderSections = (items, page) => items.map(([subId, title, nested]) => {
+    const exact = activeSubsection === subId;
+    const branch = nested?.some(([id]) => id === activeSubsection);
+    return <div key={subId} className="workspace-subnav-item">
+      <button type="button" aria-current={exact ? 'location' : undefined} className={branch ? 'workspace-subnav-branch' : undefined}
+        onClick={() => onSelectSubsection?.(page, subId)}>{title}</button>
+      {!!nested?.length && (exact || branch) && <div className="workspace-subnav workspace-subnav-inner" role="group" aria-label={title + ' 하위 메뉴'}>
+        {renderSections(nested, page)}
+      </div>}
+    </div>;
+  });
+  const renderButton = ([id, label, icon]) => {
+    const current = active === id;
+    const children = current ? subsections[id] : null;
+    return <div key={id} className="workspace-nav-item">
+      <button type="button" className={current ? 'active' : ''}
+        aria-current={current && !children?.length ? 'page' : undefined}
+        aria-expanded={subsections[id]?.length ? current : undefined}
+        aria-label={label} title={label} onClick={() => onNavigate(id)}>
+        <i aria-hidden="true">{icon}</i><span>{label}</span>
+      </button>
+      {!!children?.length && <div className="workspace-subnav" role="group" aria-label={label + ' 하위 메뉴'}>
+        {renderSections(children, id)}
+      </div>}
+    </div>;
+  };
   return <nav aria-label={mode === 'manager' ? '관리 메뉴' : '직원 메뉴'} className={mode === 'manager' ? 'manager-sidebar-nav' : ''}>
     {home.map(renderButton)}
     {sections.map(({ id, label, links }) => (
@@ -77,7 +96,7 @@ export function WorkspaceShell({ mode, renewalEnabled = false, header, nav, chil
   const toggleLabel = narrow ? '관리 메뉴 열기' : compact ? '사이드바 펼치기' : '사이드바 접기';
 
   return <div className={['app', mode, enabled && 'workspace-v10', enabled && compact && 'workspace-v10-compact'].filter(Boolean).join(' ')}>
-    <WorkspaceSidebar mode={mode} {...nav} />
+    <WorkspaceSidebar mode={mode} {...nav} subsections={enabled ? nav.subsections : {}} />
     <main>
       {header(enabled ? (
         <button className="workspace-v10-toggle" type="button" ref={opener}
@@ -100,7 +119,17 @@ export function WorkspaceShell({ mode, renewalEnabled = false, header, nav, chil
           <h2 id="workspace-drawer-title">관리 메뉴</h2>
           <button type="button" aria-label="관리 메뉴 닫기" ref={closer} onClick={() => drawer.current.close()}>×</button>
         </div>
-        <WorkspaceNav mode={mode} {...nav} onNavigate={(id) => { drawer.current.close(); nav.onNavigate(id); }} />
+        <WorkspaceNav mode={mode} {...nav}
+          onNavigate={(id) => {
+            if (nav.subsections?.[id]?.length) {
+              nav.onNavigate(id);
+              requestAnimationFrame(() => drawer.current?.querySelector('.workspace-subnav button[aria-current], .workspace-subnav button')?.focus());
+              return;
+            }
+            drawer.current.close();
+            nav.onNavigate(id);
+          }}
+          onSelectSubsection={(id, subId) => { drawer.current.close(); nav.onSelectSubsection(id, subId); }} />
       </dialog>
     )}
   </div>;

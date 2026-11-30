@@ -77,26 +77,32 @@ function MenuAnalysis({ data }) {
   return <section className="sales-menu-section"><div className="sales-section-head"><div><span>메뉴 기여도</span><h3>매출을 만든 메뉴와 판매 변화를 확인하세요</h3><p>POS 메뉴 코드를 우선 사용하며 무료 옵션은 제외합니다.</p></div></div>{leaders.length > 0 && <div className="sales-menu-leaders">{leaders.map((menu, index) => <article key={menu.key}><span>{index + 1}</span><div><b>{menu.name}</b><small>{menu.category || '미분류'} · {number(menu.quantity)}개</small><i><em style={{ width: `${Math.min(100, menu.share)}%` }}/></i></div><strong>{money(menu.sales)}<small>{menu.share.toFixed(1)}%</small></strong></article>)}</div>}<div className="sales-menu-toolbar"><label><span>메뉴 검색</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="메뉴명 또는 카테고리 검색"/></label><label><span>정렬</span><select value={sort} onChange={event => setSort(event.target.value)}><option value="sales">판매액 높은 순</option><option value="quantity">판매 수량 높은 순</option><option value="change">직전 7일 증가 순</option></select></label></div>{!data.menuComparable && <p className="sales-inline-notice">메뉴 원문 또는 비교 기간 수집이 완전하지 않아 직전 7일 증감은 보류합니다.</p>}<div className="sales-menu-detail"><div className="sales-menu-detail-head"><span>순위·메뉴</span><span>판매 수량</span><span>주문 수</span><span>판매액</span><span>매출 비중</span><span>직전 7일 수량</span></div>{menus.map((menu, index) => <article key={menu.key}><span className="rank">{index + 1}</span><span className="name"><b>{menu.name}</b><small>{menu.category || '미분류'}{!menu.code ? ' · 이름 기준 집계' : ''}</small></span><strong>{number(menu.quantity)}개</strong><span>{number(menu.orders)}건</span><span>{money(menu.sales)}</span><span className="share"><i><em style={{ width: `${Math.min(100, menu.share)}%` }}/></i>{menu.share.toFixed(1)}%</span><span>{menu.previous === null ? '비교 보류' : `${number(menu.previous)}개 (${menu.quantity - menu.previous >= 0 ? '+' : ''}${number(menu.quantity - menu.previous)})`}</span></article>)}{!menus.length && <p className="ops-status">검색 조건에 맞는 메뉴가 없습니다.</p>}</div></section>;
 }
 
-function HomeSalesTrend({ rows }) {
+function HomeSalesTrend({ rows, previousRows = [] }) {
   if (process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI !== '1' || !rows.length) return null;
-  const bars = signedChartBars(rows, row => row.revenue);
+  const hasPrevious = rows.length === previousRows.length;
+  const bars = signedChartBars([...rows, ...(hasPrevious ? previousRows : [])], row => row.revenue);
+  const renderedRows = rows.map((row, index) => ({ ...row, previousRevenue: hasPrevious ? previousRows[index].revenue : null }));
   return <section className="tf-home-chart" aria-label="일별 완료 매출">
-    <b>일별 완료 매출</b>
-    <div className="tf-home-bars" aria-hidden="true" style={{ '--tf-bar-count': rows.length }}>
+    <b>일별 완료 매출</b>{hasPrevious && <p className="tf-home-chart-legend">● 이번 기간 · ◇ 직전 같은 요일</p>}
+    <div className={`tf-home-bars${hasPrevious ? " paired" : ""}`} aria-hidden="true" style={{ '--tf-bar-count': rows.length }}>
       {rows.map((row, index) => <div key={row.date}><span>
         {bars[index] && <i className={bars[index].negative ? 'negative' : ''} style={{ height: `${bars[index].height}%` }} />}
+        {hasPrevious && bars[index + rows.length] && <i className={bars[index + rows.length].negative ? 'negative previous' : 'previous'} style={{ height: `${bars[index + rows.length].height}%` }} />}
+
       </span><small>{row.date.slice(5).replace('-', '.')}</small></div>)}
     </div>
-    <MetricDataTable label="일별 매출 수치 보기" rows={rows} getKey={row => row.date} columns={[
+    <MetricDataTable label="일별 매출 수치 보기" rows={renderedRows} getKey={row => row.date} columns={[
       { title: '일자', read: row => row.date },
       { title: '완료 매출', read: row => chartNumber(row.revenue) === null ? null : money(row.revenue) },
+      ...(hasPrevious ? [{ title: '직전 같은 요일', read: row => chartNumber(row.previousRevenue) === null ? null : money(row.previousRevenue) }] : []),
       { title: '완료 주문', read: row => chartNumber(row.orders) === null ? null : number(row.orders) + '건' },
     ]} />
   </section>;
 }
 
-export default function SalesAnalysisReport({ data, detailed, statusLabel, time, onOpenDetail }) {
-  const [tab, setTab] = useState('daily');
-  if (!detailed) return <><Kpis data={data} compact/><HomeSalesTrend rows={data.current.days || []}/><div className="sales-home-footer"><span>{data.comparable ? '직전 7일 비교가 완료되었습니다.' : '수집 확인 후 직전 7일 비교를 제공합니다.'}</span><button className="outline" onClick={onOpenDetail}>매출 분석 자세히 보기 →</button></div></>;
-  return <><DataTrust data={data} statusLabel={statusLabel} time={time}/>{!data.comparable && <p className="sales-inline-notice warning">선택 기간과 직전 7일의 전체 페이지 수집 이력이 없어 증감 해석을 보류했습니다. 표시 금액은 현재 저장된 완료 주문 합계입니다.</p>}<Kpis data={data}/><InsightPanel data={data}/><nav className="sales-report-tabs" aria-label="매출 분석 상세"><button aria-current={tab === 'daily' ? 'page' : undefined} onClick={() => setTab('daily')}><b>일별 흐름</b><small>날짜별 매출·주문·객단가</small></button><button aria-current={tab === 'menus' ? 'page' : undefined} onClick={() => setTab('menus')}><b>메뉴 기여도</b><small>판매액·수량·매출 비중</small></button></nav>{tab === 'daily' ? <DailyAnalysis data={data}/> : <MenuAnalysis data={data}/>}<p className="sales-footnote">완료 주문 기준이며 실시간 매출 또는 순이익이 아닙니다. POS 수집 지연·취소 정정이 있으면 재집계될 수 있습니다.</p></>;
+export default function SalesAnalysisReport({ data, detailed, workspaceSection, statusLabel, time, onOpenDetail }) {
+  const [localTab, setTab] = useState('daily');
+  const tab = workspaceSection || localTab;
+  if (!detailed) return <><Kpis data={data} compact/><HomeSalesTrend rows={data.current.days || []} previousRows={data.comparable ? data.previous.days || [] : []}/><div className="sales-home-footer"><span>{data.comparable ? '직전 7일 비교가 완료되었습니다.' : '수집 확인 후 직전 7일 비교를 제공합니다.'}</span><button className="outline" onClick={onOpenDetail}>매출 분석 자세히 보기 →</button></div></>;
+  return <><DataTrust data={data} statusLabel={statusLabel} time={time}/>{!data.comparable && <p className="sales-inline-notice warning">선택 기간과 직전 7일의 전체 페이지 수집 이력이 없어 증감 해석을 보류했습니다. 표시 금액은 현재 저장된 완료 주문 합계입니다.</p>}<Kpis data={data}/><InsightPanel data={data}/>{!workspaceSection && <nav className="sales-report-tabs" aria-label="매출 분석 상세"><button aria-current={tab === 'daily' ? 'page' : undefined} onClick={() => setTab('daily')}><b>일별 흐름</b><small>날짜별 매출·주문·객단가</small></button><button aria-current={tab === 'menus' ? 'page' : undefined} onClick={() => setTab('menus')}><b>메뉴 기여도</b><small>판매액·수량·매출 비중</small></button></nav>}{tab === 'daily' ? <DailyAnalysis data={data}/> : <MenuAnalysis data={data}/>}<p className="sales-footnote">완료 주문 기준이며 실시간 매출 또는 순이익이 아닙니다. POS 수집 지연·취소 정정이 있으면 재집계될 수 있습니다.</p></>;
 }

@@ -1,3 +1,4 @@
+import BreakdownBars from '../../layout/BreakdownBars';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   approveReceiptExpense,
@@ -150,9 +151,23 @@ export default function ExpenseReviewQueue({ organizationId, accountId = '', can
     finally { setBusyId(''); }
   };
 
+  const receiptCounts = { processing: 0, failed: 0, review: 0 };
+  if (process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === '1') {
+    for (const document of documents) {
+      if (['uploaded', 'queued', 'processing'].includes(document.processing_status)) receiptCounts.processing++;
+      else if (document.processing_status === 'failed') receiptCounts.failed++;
+      else receiptCounts.review++;
+    }
+  }
   return <section className="card full-card expense-review-queue">
     <div className="card-title"><div><h2>확인 필요 영수증</h2><p>AX 결과와 카드 후보를 비교해 예외만 처리하세요. 확정하면 하나의 지출로 합쳐집니다.</p></div><span className="count">{documents.length}</span></div>
     <div className="receipt-review-filters"><label>처리 상태<select value={status} onChange={event => setStatus(event.target.value)}><option value="attention">확인 필요</option><option value="processing">분석 중</option><option value="submitter_review">기본정보 확인</option><option value="manager_review">관리자 검토</option><option value="change_requested">수정 요청</option><option value="approved">승인 완료</option><option value="failed">분석 실패</option></select></label><label>소속·부서<select value={costCenterId} onChange={event => setCostCenterId(event.target.value)}><option value="">전체 부서</option>{costCenters.map(center => <option key={center.id} value={center.id}>{center.name}</option>)}</select></label></div>
+    {!loading && <BreakdownBars title="조회 목록 상태" description="현재 필터 결과만 집계합니다. 확정 결산 건수와는 다릅니다."
+      items={[
+        { id: 'processing', label: '업로드·분석 중', value: receiptCounts.processing },
+        { id: 'review', label: '분석 중·실패 외', value: receiptCounts.review },
+        { id: 'failed', label: '분석 실패', value: receiptCounts.failed },
+      ]} />}
     {canReview && documents.some(item => Number(item.matches?.[0]?.score) >= 95) && <div className="expense-bulk-review"><label><input type="checkbox" checked={selectedIds.length > 0 && selectedIds.length === documents.filter(item => item.matches?.[0]?.status === 'suggested' && Number(item.matches?.[0]?.score) >= 95).length} onChange={event => setSelectedIds(event.target.checked ? documents.map(item => item.matches?.[0]).filter(match => match?.status === 'suggested' && Number(match.score) >= 95).map(match => match.id) : [])}/><span>95점 이상 최상위 후보 전체 선택</span></label><button className="submit" disabled={!selectedIds.length || Boolean(busyId)} onClick={bulkConfirm}>{busyId === 'bulk' ? '확정 중…' : `${selectedIds.length}건 일괄 확정`}</button></div>}
     {message && <div className={/못|이미|오류/.test(message) ? 'connection-error' : 'expense-review-success'}><span>{message}</span><button onClick={() => setMessage('')}>닫기</button></div>}
     {loading ? <div className="empty-inline">영수증 검토함을 불러오는 중…</div> : documents.length ? documents.map(document => {

@@ -43,10 +43,12 @@ function FlowChart({ daily }) {
 
 function Empty({ children }) { return <div className="finance-hub-empty">{children}</div>; }
 
-export default function FinanceHub({ organizationId, onOpenLedger, onOpenEvidence, onOpenCards }) {
+export default function FinanceHub({ organizationId, onOpenLedger, onOpenEvidence, onOpenCards, workspaceTab, onWorkspaceTab }) {
   const storageKey = `timefit:finance-hub:${organizationId}`;
   const saved = useMemo(() => { if (typeof window === 'undefined') return {}; try { return JSON.parse(window.sessionStorage.getItem(storageKey) || '{}'); } catch { return {}; } }, [storageKey]);
-  const [tab, setTab] = useState(saved.tab || 'overview');
+  const [localTab, setLocalTab] = useState(saved.tab || 'overview');
+  const tab = workspaceTab || localTab;
+  const setTab = onWorkspaceTab || setLocalTab;
   const [month, setMonth] = useState(saved.month || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' }).slice(0, 7));
   const [query, setQuery] = useState(saved.query || '');
   const [type, setType] = useState(saved.type || '');
@@ -88,7 +90,7 @@ export default function FinanceHub({ organizationId, onOpenLedger, onOpenEvidenc
       <div className="finance-hub-actions"><label><span className="sr-only">조회 월</span><input type="month" value={month} onChange={event => setMonth(event.target.value)}/></label><button className="outline" type="button" onClick={() => downloadRows(filteredRows, month)} disabled={!filteredRows.length}>↓ 내보내기</button><button className="submit" type="button" onClick={refresh} disabled={loading}>↻ 최신 내역</button></div>
     </header>
     {error && <div className="finance-hub-warning" role="status">{error}<button onClick={refresh}>다시 시도</button></div>}
-    <div className="finance-hub-tabs" role="tablist" aria-label="재무 통합 화면">{TABS.map(([id, label]) => <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => setTab(id)}>{label}{id === 'evidence' && summary.missingEvidenceCount > 0 ? <em>{summary.missingEvidenceCount}</em> : null}</button>)}</div>
+    {!workspaceTab && <div className="finance-hub-tabs" role="tablist" aria-label="재무 통합 화면">{TABS.map(([id, label]) => <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => setTab(id)}>{label}{id === 'evidence' && summary.missingEvidenceCount > 0 ? <em>{summary.missingEvidenceCount}</em> : null}</button>)}</div>}
     {tab === 'overview' && <div className="finance-hub-panel">
       <ProfitOverviewPanel organizationId={organizationId} from={range.from} to={range.to}/>
       <GranterAnalyticsPanel organizationId={organizationId} from={range.from} to={range.to}/>

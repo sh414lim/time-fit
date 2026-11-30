@@ -54,3 +54,43 @@
 .workspace-v10 .renewal-evidence>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px;padding:8px 10px;background:#f1f6fd;border-radius:8px}
 .workspace-v10 .renewal-evidence dt{color:#405a80}.workspace-v10 .renewal-evidence dd{margin:0;text-align:right;font-weight:700;overflow-wrap:anywhere}
 .workspace-v10 .renewal-correction{min-width:0}
+
+/* V10.1 navigation: black-tinted layers with legible text and quieter current state. */
+.app.workspace-v10 {
+  --workspace-rail:rgb(11 12 15 / 88%);
+  --workspace-rail-ink:#f2f3f7;
+  --workspace-rail-muted:#c4c9d2;
+}
+.app.workspace-v10 > .sidebar {
+  background:linear-gradient(155deg,rgb(11 12 15 / 92%),rgb(18 20 25 / 85%));
+  color:var(--workspace-rail-ink);
+}
+.workspace-v10 > .sidebar .brand span {background:#f0f1f5;color:#242733}
+.workspace-v10 > .sidebar .manager-sidebar-heading {color:var(--workspace-rail-muted)}
+.workspace-v10 > .sidebar nav {flex:1 1 auto;overflow-y:auto;min-height:0;scrollbar-width:thin}
+.workspace-v10 > .sidebar nav button {width:100%;color:var(--workspace-rail-ink);font-weight:550}
+.workspace-v10 > .sidebar nav button.active,
+#workspace-drawer nav button.active {background:rgb(255 255 255 / 13%);color:#fff;border-color:transparent;font-weight:700}
+.workspace-v10 > .sidebar .store small,.workspace-v10 > .sidebar .store span {color:var(--workspace-rail-muted)}
+.workspace-v10 .workspace-subnav {display:grid;gap:2px;margin:3px 0 5px 15px;padding:1px 0 1px 8px;border-inline-start:1px solid #ffffff36}
+.workspace-v10 .workspace-subnav button {display:block;text-align:start;padding:6px 7px;min-height:32px;font-size:12px;border-radius:7px;border:0;background:transparent;color:var(--workspace-rail-muted);white-space:normal}
+.workspace-v10 nav .workspace-subnav button[aria-current=location] {background:#ffffff1c;color:#fff;font-weight:730}
+.workspace-v10 .workspace-subnav button:hover {background:#ffffff24;color:#fff}
+#workspace-drawer {background:rgb(13 15 19 / 94%);color:var(--workspace-rail-ink)}
+#workspace-drawer::backdrop {background:rgb(0 0 0 / 44%)}
+#workspace-drawer .workspace-drawer-head button {background:#ffffff15;border-color:#ffffff35}
+#workspace-drawer .manager-sidebar-heading {color:var(--workspace-rail-muted)}
+#workspace-drawer nav button {width:100%;border-color:transparent;background:transparent}
+#workspace-drawer nav button:hover {background:#ffffff1a}
+#workspace-drawer nav .workspace-subnav button {min-height:40px}
+.workspace-v10 [data-workspace-section] {scroll-margin-top:90px}
+.workspace-v10 .workspace-view-label {margin:0;color:#3d506d;font-size:13px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(min-width:761px) {
+  .workspace-v10-compact > .sidebar .workspace-subnav {display:none}
+}
+@media(max-width:760px){
+  .workspace-v10 .workspace-view-label {font-size:12px}
+}
+.workspace-v10 .workspace-subnav-inner {margin-inline-start:7px;padding-inline-start:7px}
+.workspace-v10 nav .workspace-subnav button.workspace-subnav-branch {font-weight:650;color:var(--workspace-rail-ink)}
+#workspace-drawer {backdrop-filter:blur(6px)}
