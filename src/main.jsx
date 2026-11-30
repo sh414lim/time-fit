@@ -3450,13 +3450,14 @@ function Schedule({
   canManage = false,
   initialDate,
 }) {
-  const days = weekDaysFor(initialDate || todayKey);
+  const renewalEnabled = process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1";
   const [monthKey, setMonthKey] = useState(
     (initialDate || todayKey).slice(0, 7),
   );
   const monthCells = monthDaysFor(monthKey);
   const [selectedDate, setSelectedDate] = useState(initialDate || todayKey);
   const [viewMode, setViewMode] = useState("day");
+  const days = weekDaysFor(renewalEnabled ? selectedDate : initialDate || todayKey);
   const selectedIndex = days.findIndex((day) => day.id === selectedDate);
   const selectedDay = days[selectedIndex] || days[0];
   const shifts = scheduleByDate[selectedDate] || [];
@@ -3662,7 +3663,7 @@ function Schedule({
   };
   return (
     <>
-      <div className="page-title">
+      <div className="page-title tf-page-title">
         <div>
           <p>{monthLabel} · 실제 등록 데이터</p>
           <h1>스케줄</h1>
@@ -3673,7 +3674,7 @@ function Schedule({
           </button>
         )}
       </div>
-      <section className="card schedule-range-tools">
+      <section className="card schedule-range-tools tf-filters">
         <div>
           <b>기간별 스케줄 확인·배포</b>
           <p>기간을 선택해 직원 공유용 CSV로 내려받을 수 있어요.</p>
@@ -3704,7 +3705,7 @@ function Schedule({
         </button>
       </section>
       {canApprove && pendingRows.length > 0 && (
-        <section className="card schedule-approval-queue">
+        <section className="card schedule-approval-queue tf-surface">
           <div className="card-title">
             <div>
               <h2>스케줄 승인 대기</h2>
@@ -3739,9 +3740,11 @@ function Schedule({
           ))}
         </section>
       )}
-      <section className="card schedule-card">
+      <section className="card schedule-card tf-surface">
         <div className="schedule-tools">
           <button
+            type="button"
+            aria-label="이전 날짜"
             onClick={() => changeDate(-1)}
             disabled={viewMode !== "day" || selectedIndex === 0}
           >
@@ -3755,13 +3758,21 @@ function Schedule({
                 : monthLabel}
           </b>
           <button
+            type="button"
+            aria-label="다음 날짜"
             onClick={() => changeDate(1)}
             disabled={viewMode !== "day" || selectedIndex === days.length - 1}
           >
             ›
           </button>
           <span />
-          <button className="outline" onClick={nextView}>
+          {renewalEnabled ? (
+            <div className="tf-segmented" aria-label="스케줄 보기 방식" role="group">
+              {[["day", "일간"], ["week", "주간"], ["month", "월간"]].map(([mode, label]) => (
+                <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}>{label}</button>
+              ))}
+            </div>
+          ) : <button className="outline" onClick={nextView}>
             {viewMode === "day"
               ? "주간 보기"
               : viewMode === "week"
@@ -3772,6 +3783,8 @@ function Schedule({
         <div className="mobile-week-strip">
           {days.map((day) => (
             <button
+              aria-pressed={day.id === selectedDate}
+              aria-label={day.label}
               className={day.id === selectedDate ? "active" : ""}
               onClick={() => {
                 setSelectedDate(day.id);
@@ -3914,12 +3927,12 @@ function Schedule({
                 approvalStatus,
               ]) => {
                 const employee = employees.find(
-                  (item) => item.name === name,
+                  (item) => renewalEnabled && staffId ? item.id === staffId : item.name === name,
                 ) || { name, color: "blue" };
                 return (
                   <div
                     className="shift clickable-row"
-                    key={`${selectedDate}-${name}`}
+                    key={id || `${selectedDate}-${staffId || name}`}
                     onClick={() => onSelect(employee)}
                   >
                     <Avatar name={name} color={employee.color} />
@@ -7125,11 +7138,15 @@ function Employees({
   canViewPayroll = false,
 }) {
   const [query, setQuery] = useState("");
+  const [staffType, setStaffType] = useState("");
+  const renewalEnabled = process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1";
   const visibleEmployees = employees.filter((employee) =>
     `${employee.name} ${employee.team} ${employee.role}`.includes(query.trim()),
   );
-  const employeeGroups = groupStaffByType(visibleEmployees);
   const allEmployeeGroups = groupStaffByType(employees);
+  const selectedStaffType = renewalEnabled && allEmployeeGroups.some(group => group.type === staffType) ? staffType : "";
+  const employeeGroups = groupStaffByType(visibleEmployees).filter(group => !selectedStaffType || group.type === selectedStaffType);
+  const resultCount = employeeGroups.reduce((total, group) => total + group.staff.length, 0);
   const moveWithinDepartment = (employee, direction) => {
     if (!onMove) return;
     const group = allEmployeeGroups.find(({ staff }) =>
@@ -7145,7 +7162,7 @@ function Employees({
   };
   return (
     <>
-      <div className="page-title">
+      <div className="page-title tf-page-title">
         <div>
           <p>재직 {employees.length}명</p>
           <h1>직원 관리</h1>
@@ -7163,15 +7180,24 @@ function Employees({
           )}
         </div>
       </div>
-      <section className="card full-card">
-        <div className="search">
+      <section className="card full-card tf-surface tf-staff-list">
+        {renewalEnabled ? (
+          <div className="tf-filters tf-staff-filters">
+            <label>직원 검색 <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="이름, 부서, 직책" /></label>
+            <label>근무 유형 <select value={selectedStaffType} onChange={event => setStaffType(event.target.value)}>
+              <option value="">전체</option>{allEmployeeGroups.map(group => <option key={group.type} value={group.type}>{group.type}</option>)}
+            </select></label>
+            {(query || selectedStaffType) && <button type="button" className="outline" onClick={() => { setQuery(""); setStaffType(""); }}>필터 초기화</button>}
+            <small role="status">직원 {resultCount}명</small>
+          </div>
+        ) : <div className="search">
           ⌕{" "}
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="이름, 부서, 직책으로 검색"
           />
-        </div>
+        </div>}
         {employeeGroups.length ? (
           employeeGroups.map((group) => (
             <section className="staff-type-group" key={group.type}>

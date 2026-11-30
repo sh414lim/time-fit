@@ -90,3 +90,34 @@
   .workspace-v10 .content :is(.outline,.cta,.submit,.card-title > button) {min-height:44px}
   .workspace-v10 .content :is(.tf-filters,.sales-period-toolbar,.sales-menu-toolbar) {row-gap:8px}
 }
+
+/* Schedule and staff presentation. Native date/select inputs retain keyboard support. */
+.workspace-v10 .schedule-range-tools {display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.workspace-v10 .schedule-range-tools > div:first-child {min-width:0;flex:1 0 200px}
+.workspace-v10 .schedule-range-tools label,.workspace-v10 .tf-staff-filters label {display:grid;gap:5px;min-width:0}
+.workspace-v10 .schedule-card .schedule-tools {gap:8px;min-width:0;padding:8px 0}
+.workspace-v10 .schedule-card .schedule-tools > b {min-width:0;overflow-wrap:anywhere}
+.workspace-v10 .tf-segmented {display:inline-flex;gap:3px;flex-wrap:wrap;border:1px solid var(--tf-line);border-radius:10px;padding:3px;background:#f2f6fc}
+.workspace-v10 .tf-segmented button {background:transparent;color:#36547b;border:1px solid transparent;border-radius:7px;padding:6px 10px;min-height:34px;font-weight:700}
+.workspace-v10 .tf-segmented button[aria-pressed=true] {color:var(--tf-primary);background:white;border-color:#c7d9f5;box-shadow:0 1px 3px #27487518}
+.workspace-v10 .monthly-schedule-board button {background:#fbfdff;border-color:var(--tf-line);min-width:0;overflow-wrap:anywhere}
+.workspace-v10 .monthly-schedule-board button.today {border-color:#4476ca;background:var(--tf-soft)}
+.workspace-v10 .tf-staff-filters {display:grid;grid-template-columns:minmax(0,2fr) minmax(105px,1fr) auto auto;align-items:end;gap:9px;margin-bottom:12px}
+.workspace-v10 .tf-staff-filters :is(input,select) {width:100%;padding-inline:9px}
+.workspace-v10 .tf-staff-filters small {color:var(--tf-muted);align-self:center}
+.workspace-v10 .tf-staff-list .staff-type-group {border:1px solid var(--tf-line);border-radius:11px;padding:0 8px}
+.workspace-v10 .tf-staff-list .staff-type-group + .staff-type-group {margin-top:10px}
+.workspace-v10 .tf-staff-list .staff-type-heading {background:#edf4ff;color:#28466f;border-radius:10px 10px 0 0;margin-inline:-8px}
+.workspace-v10 .tf-staff-list .employee-row {gap:8px;min-width:0}
+.workspace-v10 .tf-staff-list .employee-row .grow {min-width:0;overflow-wrap:anywhere}
+@media(max-width:760px){
+  .workspace-v10 .tf-staff-filters {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .workspace-v10 .tf-staff-filters label:first-child {grid-column:1/-1}
+  .workspace-v10 .tf-segmented button {min-height:40px}
+  .workspace-v10 .schedule-card .schedule-tools {flex-wrap:wrap}
+  .workspace-v10 .schedule-card .tf-segmented {flex:1 0 100%}
+  .workspace-v10 .schedule-range-tools > div:first-child {flex-basis:100%}
+  .workspace-v10 .schedule-range-tools label {flex:1 1 105px}
+  .workspace-v10 .tf-staff-list .employee-row {flex-wrap:wrap}
+  .workspace-v10 .monthly-schedule-board {overflow-x:auto}
+}
