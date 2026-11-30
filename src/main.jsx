@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { WorkspaceShell } from './layout/WorkspaceShell';
 import QRCode from 'qrcode';
 import { openPayrollPrintView } from './payrollPdf';
+import { prepareAtomicDraftRequest, saveAtomicDraft } from './features/attendance/payrollAtomicDraft';
 import { scheduledPayroll } from './payrollComparison';
 import { attendanceMinutes, clockMinutes, attendanceMinuteOnWorkDate, payableAttendanceMinutes } from './payrollAttendance';
 import { openAttendanceComparisonPrintView } from './attendanceComparisonPdf';
@@ -4769,6 +4770,7 @@ function Payroll({
   leaveRequests = [],
   onSelect,
   canManage = false,
+  explicitOwner = false,
   initialMonth,
   onOpenAttendance,
   organizationId,
@@ -4779,6 +4781,13 @@ function Payroll({
     accountId && organizationId
       ? `payroll:${accountId}:${organizationId}:${month}`
       : null;
+  const atomicEnabled = process.env.NEXT_PUBLIC_TIMEFIT_PAYROLL_ATOMIC === '1';
+  const activeKey = useRef(cacheKey);
+  activeKey.current = cacheKey;
+  const readSequence = useRef(0);
+  const pendingSave = useRef(null);
+  const savingDraft = useRef(false);
+  const [verifiedKey, setVerifiedKey] = useState(null);
   const initialSnapshot = useRef(readViewCache(cacheKey));
   const [workspace, setWorkspace] = useState(
     initialSnapshot.current?.workspace || {
@@ -4800,23 +4809,28 @@ function Payroll({
   };
   const refresh = () => {
     if (!organizationId) return;
+    const request = ++readSequence.current;
+    const isCurrent = () => activeKey.current === cacheKey && readSequence.current === request;
+    setVerifiedKey(null);
     setLoading(true);
-    Promise.all([
+    return Promise.all([
       loadPayrollWorkspace(organizationId, month),
       loadWorkforce(organizationId),
     ])
       .then(([nextWorkspace, workforce]) => {
+        if (!isCurrent()) return;
         writeViewCache(cacheKey, {
           workspace: nextWorkspace,
           source: workforce,
         });
         setWorkspace(nextWorkspace);
         setSource(workforce);
+        setVerifiedKey(cacheKey);
       })
-      .catch((error) =>
-        setMessage(error.message || "급여 데이터를 불러오지 못했습니다."),
-      )
-      .finally(() => setLoading(false));
+      .catch((error) => {
+        if (isCurrent()) setMessage(error.message || "급여 데이터를 불러오지 못했습니다.");
+      })
+      .finally(() => { if (isCurrent()) setLoading(false); });
   };
   useEffect(() => {
     const cached = readViewCache(cacheKey);
@@ -4827,9 +4841,10 @@ function Payroll({
     } else {
       setWorkspace({ contracts: [], draft: null, lines: [] });
       setSource(null);
-      refresh();
     }
-  }, [cacheKey]);
+    if (atomicEnabled || !cached) refresh();
+    return () => { readSequence.current += 1; };
+  }, [cacheKey, atomicEnabled]);
   const rows = useMemo(() => {
     if (!source) return [];
     const { start, end } = bounds(month);
@@ -5038,14 +5053,17 @@ function Payroll({
       );
   };
   const saveDraft = async () => {
-    if (!canManage)
-      return setMessage("급여 초안 저장은 최고관리자만 할 수 있습니다.");
+    if (!canManage || (atomicEnabled && !explicitOwner))
+      return setMessage("급여 초안 저장은 사업장 소유자만 할 수 있습니다.");
+    if (busy || loading || savingDraft.current || !rows.length) return;
+    if (atomicEnabled && (!cacheKey || verifiedKey !== cacheKey || (workspace.draft && !workspace.draft.updated_at))) {
+      return setMessage("현재 월의 급여 원장을 다시 불러온 뒤 저장해 주세요.");
+    }
+    if (atomicEnabled && workspace.draft?.status === 'closed') return;
+    savingDraft.current = true;
     setBusy(true);
     try {
-      await savePayrollDraft({
-        organizationId,
-        settlementMonth: month,
-        lines: rows.map((row) => ({
+      const lines = rows.map((row) => ({
           staff_id: row.staffId,
           pay_type: row.payType,
           applied_rate: row.rate,
@@ -5062,13 +5080,29 @@ function Payroll({
                 : row.payType === "annual"
                   ? "등록 연봉 계약의 월 환산 기준(시급 미적용)"
                   : "등록 월급 계약 기준(시급 미적용)",
-        })),
-      });
+        }));
+      if (atomicEnabled) {
+        const request = prepareAtomicDraftRequest(pendingSave.current, {
+          organizationId, month, expectedUpdatedAt: workspace.draft?.updated_at, lines,
+        });
+        pendingSave.current = request;
+        await saveAtomicDraft(supabase, request.input);
+        pendingSave.current = null;
+      } else {
+        await savePayrollDraft({ organizationId, settlementMonth: month, lines });
+      }
       setMessage(`${month} 급여 초안을 저장했어요.`);
-      refresh();
+      await refresh();
     } catch (error) {
-      setMessage(error.message || "급여 초안을 저장하지 못했습니다.");
+      if (atomicEnabled && error.message === 'payroll_draft_changed') {
+        pendingSave.current = null;
+        setMessage("다른 화면에서 급여 초안이 변경됐어요. 데이터를 다시 불러옵니다. 확인 후 저장해 주세요.");
+        await refresh();
+      } else {
+        setMessage(error.message || "급여 초안을 저장하지 못했습니다.");
+      }
     } finally {
+      savingDraft.current = false;
       setBusy(false);
     }
   };
@@ -5155,7 +5189,12 @@ function Payroll({
             <input
               type="month"
               value={month}
-              onChange={(event) => setMonth(event.target.value)}
+              disabled={atomicEnabled && busy}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value) || (atomicEnabled && savingDraft.current)) return;
+                setMonth(value);
+              }}
             />
           </label>
           <div>
@@ -5184,10 +5223,15 @@ function Payroll({
           </div>
         )}
         <div className="form-actions">
-          {canManage && (
+          {atomicEnabled && !loading && verifiedKey !== cacheKey && (
+            <button type="button" className="outline" onClick={refresh}>
+              급여 원장 다시 불러오기
+            </button>
+          )}
+          {canManage && (!atomicEnabled || explicitOwner) && (
             <button
               className="submit"
-              disabled={busy || loading || !rows.length}
+              disabled={busy || loading || !rows.length || (atomicEnabled && (verifiedKey !== cacheKey || workspace.draft?.status === 'closed'))}
               onClick={saveDraft}
             >
               {busy
@@ -9766,6 +9810,8 @@ function App() {
           ← 홈으로
         </button>
         <Payroll
+          key={`payroll:${authContext.session?.user?.id}:${authContext.membership?.organization_id}`}
+          explicitOwner={Boolean(authContext.session?.user?.id && authContext.membership?.timefit_user_organizations?.owner_id === authContext.session.user.id)}
           organizationId={authContext.membership?.organization_id}
           accountId={authContext.session?.user?.id}
           initialMonth={navigationContext.month}

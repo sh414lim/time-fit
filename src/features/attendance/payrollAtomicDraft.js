@@ -14,3 +14,13 @@ export async function saveAtomicDraft(client, {organizationId, month, expectedUp
   }
   return data;
 }
+
+// Keep a lost-response retry on exactly the same revision, month and payload.
+export function prepareAtomicDraftRequest(previous, input, createId = () => crypto.randomUUID()) {
+  const lines = input.lines.map(normalizePayrollDraftLine).sort((a, b) => a.staff_id.localeCompare(b.staff_id));
+  const payload = { ...input, expectedUpdatedAt: input.expectedUpdatedAt ?? null, lines };
+  const signature = JSON.stringify([payload.organizationId, payload.month, payload.expectedUpdatedAt, lines]);
+  return previous?.signature === signature
+    ? previous
+    : { signature, input: { ...payload, requestId: createId() } };
+}
