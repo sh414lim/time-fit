@@ -1,0 +1,151 @@
+/* TimeFit Polaris glass: presentation layer only, scoped to the renewal manager workspace. */
+.app.workspace-v10.manager {
+  --glass-bg:radial-gradient(ellipse at 8% 6%,#ffd2bd 0,transparent 41%),radial-gradient(ellipse at 93% 0%,#edccff 0,transparent 46%),radial-gradient(ellipse at 91% 96%,#c9d6ff 0,transparent 56%),linear-gradient(133deg,#fce9e4,#ede9ff 70%,#e5eaff);
+  --glass-pane:linear-gradient(145deg,rgb(255 255 255 / 76%),rgb(255 255 255 / 49%));
+  --glass-strong:rgb(255 255 255 / 75%);
+  --glass-soft:rgb(255 255 255 / 54%);
+  --glass-line:rgb(255 255 255 / 87%);
+  --glass-outline:rgb(87 101 159 / 22%);
+  --glass-shadow:0 7px 22px rgb(83 77 134 / 8%),inset 0 1px 0 rgb(255 255 255 / 73%);
+  --glass-accent:#075dbb;
+  --glass-text:#202947;
+  --glass-muted:#4d5871;
+  --tf-text:var(--glass-text);
+  --tf-muted:var(--glass-muted);
+  --tf-primary:var(--glass-accent);
+  --tf-line:var(--glass-outline);
+  --tf-surface:var(--glass-strong);
+  --tf-soft:rgb(226 239 255 / 70%);
+  --workspace-rail-ink:#263452;
+  --workspace-rail-muted:#475671;
+  background:var(--glass-bg) fixed;
+  color:var(--glass-text);
+  isolation:isolate;
+}
+.app.workspace-v10.manager > .sidebar,
+.app.workspace-v10.manager #workspace-drawer {
+  background:linear-gradient(152deg,rgb(255 255 255 / 79%),rgb(255 255 255 / 51%));
+  color:var(--glass-text);
+  border:1px solid var(--glass-line);
+  box-shadow:inset -1px 0 0 rgb(255 255 255 / 45%);
+  backdrop-filter:blur(15px) saturate(125%);
+}
+.app.workspace-v10.manager > .sidebar .brand {color:#172441}
+.app.workspace-v10.manager > .sidebar .brand span {color:#fff;background:linear-gradient(155deg,#3195f1,#535bdb);box-shadow:0 2px 6px #536dd845}
+.app.workspace-v10.manager > .sidebar .store {background:rgb(255 255 255 / 47%);border-color:var(--glass-line);color:var(--glass-text)}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) .manager-sidebar-heading {color:var(--glass-muted)}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) .manager-sidebar-section {border-color:var(--glass-outline)}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) nav button {color:var(--workspace-rail-ink)}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) nav button i {color:#5273a1;opacity:1}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) nav button:hover {background:rgb(255 255 255 / 68%);color:#134e8c}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) nav > .workspace-nav-item > button.active,
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) .manager-sidebar-section > .workspace-nav-item > button.active {
+  background:linear-gradient(112deg,#0865c5,#2465b5);
+  color:#fff;font-weight:700;box-shadow:0 3px 9px rgb(28 101 182 / 21%);
+}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) nav button.active i {color:#fff}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) .workspace-subnav {border-inline-start-color:var(--glass-outline)}
+.app.workspace-v10.manager :is(.sidebar,#workspace-drawer) .workspace-subnav button[aria-current=location] {
+  color:#074e9e;background:rgb(218 235 255 / 83%);font-weight:730;
+}
+.app.workspace-v10.manager #workspace-drawer {background:linear-gradient(155deg,rgb(255 242 237 / 93%),rgb(237 235 255 / 88%))}
+.app.workspace-v10.manager #workspace-drawer::backdrop {background:rgb(37 34 66 / 24%);backdrop-filter:blur(3px)}
+.app.workspace-v10.manager #workspace-drawer .workspace-drawer-head button {background:var(--glass-soft);border-color:var(--glass-outline)}
+.app.workspace-v10.manager > main > header {
+  color:var(--glass-text);background:rgb(255 255 255 / 42%);border-color:var(--glass-line);
+  backdrop-filter:blur(12px) saturate(114%);
+}
+.app.workspace-v10.manager > main > header .profile,
+.app.workspace-v10.manager > main > header .workspace-v10-toggle {background:var(--glass-strong);border-color:var(--glass-line);color:#243858}
+.app.workspace-v10.manager > main > .content {background:transparent;color:var(--glass-text)}
+.workspace-v10.manager .content :is(
+  .card,.tf-surface,.ops-card,.dashboard-command,.sales-report,.finance-hub-header,.finance-hub-box,.finance-hub-section-head,
+  .finance-hub-kpis > button,.finance-profit-cards > div,.profit-overview,.profit-overview-box,.profit-overview-kpis article,
+  .finance-expense-breakdown,.merchant-expense-summary,.income-statement-panel,.receipt-review-compare > div,
+  .expense-review-item,.expense-match-candidate,.sales-daily-section,.sales-menu-section,.sales-insights,.sales-kpi
+) {
+  background:var(--glass-pane);
+  border-color:var(--glass-line);
+  box-shadow:var(--glass-shadow);
+}
+.workspace-v10.manager .content :is(
+  .dashboard-command-facts > span,.tf-breakdown,.tf-filters,.receipt-review-filters,.sales-menu-toolbar,
+  .sales-period-toolbar,.finance-period-controls,.finance-hub-search,.workspace-tabs,.expense-workspace-tabs,
+  .schedule-summary,.staff-type-group,.sales-trust,.finance-hub-table-wrap,.tf-table-scroll,
+  .finance-operating-metrics > div,.profit-overview-bridge > div
+){background:var(--glass-soft);border-color:var(--glass-line);}
+.workspace-v10.manager .content .dashboard-command-facts > span.warning {background:rgb(255 237 209 / 81%);color:#743e04}
+.workspace-v10.manager .content :is(
+  .ops-task,.staff-type-heading,.sales-day-table-head,.sales-menu-detail-head,.tf-table-scroll th,.finance-hub-table th,
+  .weekly-day,.monthly-schedule-board button,.weekly-schedule-board button,.tf-selected-view
+) {background:rgb(243 246 255 / 63%);border-color:var(--glass-line);color:#2a4268}
+.workspace-v10.manager .content :is(.ops-task,.monthly-schedule-board button,.weekly-schedule-board button):hover {background:rgb(226 240 255 / 87%)}
+.workspace-v10.manager .content :is(.monthly-schedule-board button.today,.mobile-week-strip button.active,.weekly-days .active) {
+  background:rgb(213 232 255 / 88%);border-color:#8ab2e8;
+}
+.workspace-v10.manager .content :is(.outline,.card-title > button, .tf-filters input,.tf-filters select,.receipt-review-filters select,.receipt-review-filters input) {
+  background:var(--glass-strong);
+  border-color:var(--glass-outline);
+}
+.workspace-v10.manager .content :is(.submit,.cta):not(:disabled) {background:linear-gradient(120deg,#0763c0,#2d5cb5);border-color:#1c62ba;color:white;}
+.workspace-v10.manager .content :is(.submit,.cta):hover:not(:disabled) {background:#094f9e;color:white}
+.workspace-v10.manager .content :is(.tf-table-scroll,.finance-hub-table-wrap) tbody tr:nth-child(even) {background:rgb(217 225 255 / 25%)}
+.workspace-v10.manager .content :is(.tf-table-scroll,.finance-hub-table-wrap) tbody tr:hover {background:rgb(226 240 255 / 85%)}
+.workspace-v10.manager .content :is(.table-head,.sales-day-table-head,.sales-menu-detail-head,.staff-type-heading) {border-bottom-color:var(--glass-outline)}
+.workspace-v10.manager .content .tf-breakdown li i {background:rgb(191 203 236 / 50%)}
+.workspace-v10.manager .content .tf-breakdown li i b {background:linear-gradient(90deg,#1383d9,#5153d3)}
+.workspace-v10.manager .content .sales-chart-bars i.current {background:linear-gradient(180deg,#1687de,#4b60d1)}
+.workspace-v10.manager .content .sales-chart-bars i.previous {background:linear-gradient(180deg,#816ee0,#a29de8)}
+.workspace-v10.manager .content .finance-hub-flow :is(.expense-line,.deposit-line) {stroke-width:2.8}
+.workspace-v10.manager .content .finance-hub-flow .expense-line {stroke:#2262c2}
+.workspace-v10.manager .content .finance-hub-flow .deposit-line {stroke:#0b807d}
+.workspace-v10.manager .content .finance-hub-flow .expense-area {fill:rgb(83 118 224 / 13%)}
+.workspace-v10.manager .tf-sales-glass-chart {display:block;width:100%;height:auto;overflow:visible;margin-top:4px}
+.workspace-v10.manager .tf-sales-glass-chart text {font-size:11px;fill:#4f5b77}
+.workspace-v10.manager .tf-sales-glass-chart .tf-grid-line {stroke:#707ea1;stroke-opacity:.27;stroke-dasharray:2 4}
+.workspace-v10.manager .tf-sales-glass-chart .tf-zero-line {stroke:#737f9f;stroke-opacity:.66}
+.workspace-v10.manager .tf-sales-glass-chart .tf-current-line {fill:none;stroke:#0874cf;stroke-width:2.5}
+.workspace-v10.manager .tf-sales-glass-chart .tf-previous-line {fill:none;stroke:#6955b8;stroke-width:1.8;stroke-dasharray:4 4}
+.workspace-v10.manager .tf-sales-glass-chart .tf-marker {fill:#fff;stroke:#0874cf;stroke-width:2}
+.workspace-v10.manager .tf-sales-glass-chart .tf-marker.previous {stroke:#6955b8}
+@media(min-width:761px) {
+  .app.workspace-v10.manager {padding:12px;min-height:100dvh}
+  .app.workspace-v10.manager > .sidebar {position:sticky;top:12px;align-self:flex-start;height:calc(100dvh - 24px);border-radius:17px 0 0 17px;}
+  .app.workspace-v10.manager > main {border:1px solid var(--glass-line);border-inline-start:0;border-radius:0 17px 17px 0;background:rgb(255 255 255 / 14%);min-width:0}
+  .app.workspace-v10.manager > main > header {border-radius:0 17px 0 0}
+  .app.workspace-v10.manager > main > .content {padding-top:24px}
+}
+@media(max-width:760px) {
+  .app.workspace-v10.manager {background-attachment:scroll}
+  .app.workspace-v10.manager > main > header {backdrop-filter:blur(7px)}
+  .app.workspace-v10.manager .mobile-nav {background:rgb(255 251 255 / 84%);border-color:var(--glass-line);backdrop-filter:blur(8px)}
+  .workspace-v10.manager .tf-sales-glass-chart .tf-tick-extra {display:none}
+}
+@media(prefers-contrast:more) {
+  .app.workspace-v10.manager {--glass-pane:#fff;--glass-strong:#fff;--glass-soft:#fff;--glass-line:#65728e;--glass-outline:#65728e}
+  .app.workspace-v10.manager > .sidebar,.app.workspace-v10.manager #workspace-drawer {background:#fff;}
+}
+.workspace-v10.manager .tf-home-chart-legend {display:flex;flex-wrap:wrap;gap:4px 12px}
+.workspace-v10.manager .tf-chart-key {display:inline-flex;align-items:center;gap:5px}
+.workspace-v10.manager .tf-chart-key::before {display:inline-block;content:'';width:12px;border-top:2px solid #0874cf}
+.workspace-v10.manager .tf-chart-key.previous::before {border-color:#6955b8;border-top-style:dashed}
+.workspace-v10.manager .tf-overview .ops-home-grid > .ops-card {height:auto}
+.workspace-v10.manager .tf-overview .ops-action-queue .ops-status {margin:8px 0 0}
+.workspace-v10.manager .tf-overview .dashboard-command-facts > span {border-radius:10px}
+@media(min-width:1121px) {
+  .workspace-v10.manager .content .tf-overview:has(.ops-home-grid) {
+    grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);
+    grid-template-areas:"heading heading" "kpis kpis" "sales tasks" "sales attendance" "schedule schedule";
+    align-items:start;
+  }
+  .workspace-v10.manager .tf-overview:has(.ops-home-grid) :is(.ops-home-grid,.dashboard-field-grid) {display:contents}
+  .workspace-v10.manager .tf-overview:has(.ops-home-grid) .tf-screen-heading {grid-area:heading}
+  .workspace-v10.manager .tf-overview:has(.ops-home-grid) .dashboard-command {grid-area:kpis}
+  .workspace-v10.manager .tf-overview:has(.ops-home-grid) .sales-home-summary {grid-area:sales}
+  .workspace-v10.manager .tf-overview:has(.ops-home-grid) .ops-action-queue {grid-area:tasks}
+  .workspace-v10.manager .tf-overview:has(.ops-home-grid) .ops-daily-attendance {grid-area:attendance}
+  .workspace-v10.manager .tf-overview:has(.ops-home-grid) .dashboard-weekly {grid-area:schedule}
+}
+@media(max-width:760px) {
+  .app.workspace-v10.manager > main > header .workspace-view-label {display:none}
+}

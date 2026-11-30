@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import MetricDataTable from '../../layout/MetricDataTable';
-import { chartNumber, signedChartBars } from '../../layout/chartRows.js';
+import GlassSalesChart from '../../layout/GlassSalesChart';
+import { chartNumber } from '../../layout/chartRows.js';
 import { changePercent } from '../../../shared/operations.js';
 
 const number = value => Math.round(Number(value || 0)).toLocaleString('ko-KR');
@@ -80,17 +81,10 @@ function MenuAnalysis({ data }) {
 function HomeSalesTrend({ rows, previousRows = [] }) {
   if (process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI !== '1' || !rows.length) return null;
   const hasPrevious = rows.length === previousRows.length;
-  const bars = signedChartBars([...rows, ...(hasPrevious ? previousRows : [])], row => row.revenue);
   const renderedRows = rows.map((row, index) => ({ ...row, previousRevenue: hasPrevious ? previousRows[index].revenue : null }));
   return <section className="tf-home-chart" aria-label="일별 완료 매출">
-    <b>일별 완료 매출</b>{hasPrevious && <p className="tf-home-chart-legend">● 이번 기간 · ◇ 직전 같은 요일</p>}
-    <div className={`tf-home-bars${hasPrevious ? " paired" : ""}`} aria-hidden="true" style={{ '--tf-bar-count': rows.length }}>
-      {rows.map((row, index) => <div key={row.date}><span>
-        {bars[index] && <i className={bars[index].negative ? 'negative' : ''} style={{ height: `${bars[index].height}%` }} />}
-        {hasPrevious && bars[index + rows.length] && <i className={bars[index + rows.length].negative ? 'negative previous' : 'previous'} style={{ height: `${bars[index + rows.length].height}%` }} />}
-
-      </span><small>{row.date.slice(5).replace('-', '.')}</small></div>)}
-    </div>
+    <b>일별 완료 매출</b>{hasPrevious && <p className="tf-home-chart-legend"><span className="tf-chart-key current">이번 기간</span><span className="tf-chart-key previous">직전 같은 요일</span></p>}
+    <GlassSalesChart rows={rows} previousRows={hasPrevious ? previousRows : []} />
     <MetricDataTable label="일별 매출 수치 보기" rows={renderedRows} getKey={row => row.date} columns={[
       { title: '일자', read: row => row.date },
       { title: '완료 매출', read: row => chartNumber(row.revenue) === null ? null : money(row.revenue) },
