@@ -10,7 +10,7 @@
   --tf-radius:15px;
   --tf-gap:12px;
 }
-.workspace-v10 .content > .tf-overview {display:grid;gap:var(--tf-gap);color:var(--tf-text);min-width:0}
+.workspace-v10 .content .tf-overview {display:grid;gap:var(--tf-gap);color:var(--tf-text);min-width:0}
 .workspace-v10 .tf-screen-heading {display:grid;gap:4px;padding:4px 1px 6px}
 .workspace-v10 .tf-screen-heading h1 {margin:0;color:var(--tf-text);font-size:clamp(25px,3vw,36px);line-height:1.18;letter-spacing:-.045em}
 .workspace-v10 .tf-screen-heading p {margin:0;color:var(--tf-muted);font-size:13px;line-height:1.5}
@@ -20,7 +20,7 @@
 .workspace-v10 .tf-overview .dashboard-command-copy h2 {margin:3px 0 5px;font-size:clamp(17px,1.75vw,23px);line-height:1.25;letter-spacing:-.03em}
 .workspace-v10 .tf-overview .dashboard-command-copy p {margin:0;font-size:13px;color:var(--tf-muted)}
 .workspace-v10 .tf-overview .dashboard-command-actions {display:flex;flex-wrap:wrap;align-self:center;gap:6px}
-.workspace-v10 .tf-overview .dashboard-command-facts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;border:0}
+.workspace-v10 .tf-overview .dashboard-command-facts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;border:0;margin:0}
 .workspace-v10 .tf-overview .dashboard-command-facts span {display:flex;flex-direction:column;align-items:flex-start;gap:3px;background:var(--tf-soft);border:1px solid #e8eef7;border-radius:10px;min-width:0;padding:9px 10px;color:var(--tf-text);font-size:12px}
 .workspace-v10 .tf-overview .dashboard-command-facts span.warning {color:#804909;background:#fff4e6;border-color:#f7e5ca}
 .workspace-v10 .tf-overview .dashboard-command-facts b {font-variant-numeric:tabular-nums;font-size:clamp(18px,2vw,24px);line-height:1.15}
@@ -30,6 +30,7 @@
 .workspace-v10 .tf-overview .ops-card,.workspace-v10 .tf-overview .live-card,.workspace-v10 .tf-overview .dashboard-weekly {
   background:var(--tf-surface);border:1px solid var(--tf-line);border-radius:var(--tf-radius);box-shadow:var(--tf-shadow);padding:14px;min-width:0
 }
+.workspace-v10 .tf-overview .ops-heading {margin-bottom:10px}
 .workspace-v10 .tf-overview .ops-heading h2,.workspace-v10 .tf-overview .card-title h2 {font-size:17px;line-height:1.3;letter-spacing:-.025em}
 .workspace-v10 .tf-overview .ops-tag.pending {color:#284a79;background:#eaf1fb}
 .workspace-v10 .tf-overview .ops-task {border:1px solid var(--tf-line);border-radius:10px;background:#f7faff;min-width:0}

@@ -2935,6 +2935,8 @@ function Dashboard({
   dataError,
 }) {
   const renewalEnabled = process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1";
+  const OverviewRoot = renewalEnabled ? "div" : React.Fragment;
+  const CommandTitle = renewalEnabled ? "h2" : "h1";
   const todayScheduled = (schedules[todayKey] || []).filter(
     ([, time, , , , , , , approval]) =>
       time !== "휴무" && time !== "연차" && approval === "approved",
@@ -2982,13 +2984,13 @@ function Dashboard({
     dataError || lateCount || todayMissingCount,
   );
   return (
-    <div className={renewalEnabled ? "tf-overview" : undefined} style={renewalEnabled ? undefined : { display: "contents" }}>
+    <OverviewRoot {...(renewalEnabled ? { className: "tf-overview" } : {})}>
       {renewalEnabled && (
-        <header className="tf-screen-heading">
+        <div className="tf-screen-heading">
           <p>매장 운영 <span aria-hidden="true">/</span> 현황</p>
           <h1>오늘의 운영</h1>
           <p>오늘 처리할 일, 출퇴근, 스케줄과 매출 흐름을 확인하세요.</p>
-        </header>
+        </div>
       )}
       <section
         className={`dashboard-command ${operationNeedsAttention ? "needs-attention" : "stable"}`}
@@ -2996,12 +2998,13 @@ function Dashboard({
       >
         <div className="dashboard-command-copy">
           <p className="date-label">{today} · 오늘 운영</p>
-          {React.createElement(renewalEnabled ? "h2" : "h1", { id: "dashboard-command-title" },
+          <CommandTitle id="dashboard-command-title">
             {dataError
               ? "일부 데이터를 다시 확인해 주세요"
               : operationNeedsAttention
                 ? "오늘 확인할 운영 항목이 있어요"
-                : "오늘 운영은 정상이에요")}
+                : "오늘 운영은 정상이에요"}
+          </CommandTitle>
 
           <p>
             {dataError
@@ -3167,7 +3170,7 @@ function Dashboard({
           </section>
         )}
       </div>
-    </div>
+    </OverviewRoot>
   );
 }
 
@@ -3778,7 +3781,7 @@ function Schedule({
               : viewMode === "week"
                 ? "월간 보기"
                 : "일간 보기"}
-          </button>
+          </button>}
         </div>
         <div className="mobile-week-strip">
           {days.map((day) => (
