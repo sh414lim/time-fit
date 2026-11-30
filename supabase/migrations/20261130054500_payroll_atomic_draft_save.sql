@@ -1,4 +1,6 @@
--- WEB-R03 candidate. Additive; deploy only after a tested cutover prevents old direct writers.
+-- WEB-R03 candidate. Additive. Deploy only after a tested cutover prevents old direct writers.
+do $migration$
+begin
 alter table public.timefit_user_payroll_drafts
   add column if not exists atomic_request_id uuid,
   add column if not exists atomic_request_hash text,
@@ -11,7 +13,7 @@ create or replace function public.timefit_user_save_payroll_draft_atomic(
   p_request_id uuid,
   p_lines jsonb
 ) returns public.timefit_user_payroll_drafts
-language plpgsql security definer set search_path = ''
+language plpgsql security definer set search_path = pg_catalog
 as $$
 declare
   actor uuid := auth.uid();
@@ -19,7 +21,12 @@ declare
   payload_hash text;
   saved_at timestamptz;
 begin
-  if actor is null or not coalesce(public.timefit_user_is_organization_owner(p_organization_id), false) then
+  -- The legacy owner helper also accepts manager memberships. Financial
+  -- writes require the explicit owner, matching the attendance correction RPC.
+  if actor is null or not exists (
+    select 1 from public.timefit_user_organizations
+    where id = p_organization_id and owner_id = actor
+  ) then
     raise exception 'payroll_draft_forbidden';
   end if;
   if p_month is null or date_trunc('month', p_month)::date <> p_month
@@ -84,3 +91,5 @@ $$;
 revoke all on function public.timefit_user_save_payroll_draft_atomic(uuid,date,timestamptz,uuid,jsonb) from public, anon, authenticated;
 grant execute on function public.timefit_user_save_payroll_draft_atomic(uuid,date,timestamptz,uuid,jsonb) to authenticated;
 notify pgrst, 'reload schema';
+end;
+$migration$;
