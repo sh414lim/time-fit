@@ -45,3 +45,48 @@
   .workspace-v10 .tf-overview .dashboard-command-facts {grid-template-columns:repeat(2,minmax(0,1fr))}
   .workspace-v10 .tf-overview .ops-card,.workspace-v10 .tf-overview .live-card,.workspace-v10 .tf-overview .dashboard-weekly {padding:11px}
 }
+
+/* Common controls and data surfaces; existing accessible names and handlers are kept. */
+.workspace-v10.manager > main > .content {
+  font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  color:var(--tf-text);min-width:0
+}
+.workspace-v10 .content :is(.tf-page-title,.attendance-page-title,.sales-page-title,.expense-workspace-title) {
+  gap:10px;margin-bottom:12px;min-width:0
+}
+.workspace-v10 .content :is(.tf-page-title,.attendance-page-title,.sales-page-title,.expense-workspace-title) h1 {
+  color:var(--tf-text);font-size:clamp(24px,2.7vw,34px);line-height:1.18;letter-spacing:-.04em
+}
+.workspace-v10 .content :is(.tf-page-title,.attendance-page-title,.sales-page-title,.expense-workspace-title) :is(p,span) {color:var(--tf-muted)}
+.workspace-v10 .content :is(.tf-surface,.ops-card,.expense-workspace .card,.sales-report) {
+  border:1px solid var(--tf-line);border-radius:var(--tf-radius);background:var(--tf-surface);box-shadow:var(--tf-shadow);min-width:0
+}
+.workspace-v10 .content :is(.outline,.cta,.submit,.card-title > button) {
+  min-height:36px;max-width:100%;border-radius:9px;line-height:1.25;font-weight:650;white-space:normal
+}
+.workspace-v10 .content :is(.outline,.card-title > button) {color:var(--tf-primary);background:#fff;border:1px solid #cbdaf0}
+.workspace-v10 .content :is(.outline,.card-title > button):hover:not(:disabled) {background:var(--tf-soft);border-color:#a8c0e5}
+.workspace-v10 .content :is(.cta,.submit):not(:disabled) {background:var(--tf-primary);border-color:var(--tf-primary);color:white}
+.workspace-v10 .content :is(.cta,.submit):hover:not(:disabled) {background:#1a479b}
+.workspace-v10 .content :is(button,a,input,select,summary):focus-visible {outline:2px solid #2b6ad5;outline-offset:2px}
+.workspace-v10 .content :is(button,input,select):disabled {opacity:.63;cursor:not-allowed}
+.workspace-v10 .content :is(.tf-filters,.receipt-review-filters,.sales-menu-toolbar,.sales-period-toolbar,.finance-period-controls,.finance-hub-search) {
+  background:#f4f8fe;border:1px solid var(--tf-line);border-radius:12px;min-width:0;padding:9px
+}
+.workspace-v10 .content :is(.tf-filters,.receipt-review-filters,.sales-menu-toolbar,.finance-period-controls,.finance-hub-search)
+:is(input,select):not([type=checkbox]) {
+  min-height:36px;min-width:0;max-width:100%;border:1px solid #cbdaf0;border-radius:8px;background:#fff;color:var(--tf-text);font:inherit;font-size:13px
+}
+.workspace-v10 .content :is(.tf-filters,.receipt-review-filters,.sales-menu-toolbar,.finance-period-controls) label {color:var(--tf-muted);font-size:12px;font-weight:650}
+.workspace-v10 .content :is(.tf-table-scroll,.finance-hub-table-wrap) {overflow-x:auto;min-width:0;max-width:100%;border:1px solid var(--tf-line);border-radius:11px}
+.workspace-v10 .content :is(.tf-table-scroll,.finance-hub-table-wrap) table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.workspace-v10 .content :is(.tf-table-scroll,.finance-hub-table-wrap) th {
+  background:#edf4ff;color:#28466f;font-size:12px;font-weight:720
+}
+.workspace-v10 .content :is(.tf-table-scroll,.finance-hub-table-wrap) :is(th,td) {padding:9px 10px;text-align:start;border-bottom:1px solid #e6edf6}
+.workspace-v10 .content :is(.tf-table-scroll,.finance-hub-table-wrap) tr:last-child td {border-bottom:0}
+.workspace-v10 .content :is(.tf-table-scroll,.finance-hub-table-wrap) tbody tr:hover {background:#f7faff}
+@media (max-width:760px) {
+  .workspace-v10 .content :is(.outline,.cta,.submit,.card-title > button) {min-height:44px}
+  .workspace-v10 .content :is(.tf-filters,.sales-period-toolbar,.sales-menu-toolbar) {row-gap:8px}
+}
