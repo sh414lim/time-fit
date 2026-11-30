@@ -1,3 +1,5 @@
+import MetricDataTable from '../../layout/MetricDataTable';
+import { chartNumber } from '../../layout/chartRows.js';
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { loadFinanceHub } from '../../lib/supabase';
 import { buildFinanceSeries, monthRange, normalizeFinanceHubData, summarizeFinanceRows } from './financeHubModel';
@@ -26,11 +28,17 @@ function FlowChart({ daily }) {
   const expense = daily.map((item, index) => point(item, index, 'expense')).join(' ');
   const deposit = daily.map((item, index) => point(item, index, 'deposit')).join(' ');
   const area = `${left},${height - bottom} ${expense} ${width - right},${height - bottom}`;
-  return <svg className="finance-hub-flow" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="일별 지출과 입금 흐름">
+  return <><svg className="finance-hub-flow" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="일별 지출과 입금 흐름">
     {[0, 1, 2, 3].map(index => <line key={index} x1={left} x2={width - right} y1={top + index * (height - top - bottom) / 3} y2={top + index * (height - top - bottom) / 3}/>) }
     <polygon className="expense-area" points={area}/><polyline className="expense-line" points={expense}/><polyline className="deposit-line" points={deposit}/>
     {daily.map((item, index) => index % Math.max(1, Math.ceil(daily.length / 5)) === 0 && <text key={item.date} x={left + (daily.length === 1 ? (width - left - right) / 2 : index * (width - left - right) / (daily.length - 1))} y={height - 5}>{item.date.slice(5).replace('-', '/')}</text>)}
-  </svg>;
+  </svg>
+    <MetricDataTable label="일별 지출·입금 수치 보기" rows={daily} getKey={row => row.date} columns={[
+      { title: '일자', read: row => row.date },
+      { title: '지출', read: row => chartNumber(row.expense) === null ? null : won(row.expense) },
+      { title: '입금', read: row => chartNumber(row.deposit) === null ? null : won(row.deposit) },
+    ]} />
+  </>;
 }
 
 function Empty({ children }) { return <div className="finance-hub-empty">{children}</div>; }

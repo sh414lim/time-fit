@@ -121,3 +121,31 @@
   .workspace-v10 .tf-staff-list .employee-row {flex-wrap:wrap}
   .workspace-v10 .monthly-schedule-board {overflow-x:auto}
 }
+
+/* Finance: keep source badges, actual/forecast labels and the existing review paths. */
+.workspace-v10 .content :is(.sales-kpi,.finance-hub-box,.finance-hub-kpis > button,.finance-profit-cards > div,.receipt-review-compare > *) {
+  min-width:0;border-color:var(--tf-line);border-radius:12px;overflow-wrap:anywhere
+}
+.workspace-v10 .content :is(.sales-day-table,.sales-menu-detail,.finance-hub-box,.finance-expense-breakdown,.merchant-expense-summary) {
+  min-width:0;border-radius:12px;border-color:var(--tf-line)
+}
+.workspace-v10 .content :is(.sales-day-table-head,.sales-menu-detail-head) {background:#edf4ff;color:#28466f}
+.workspace-v10 .content :is(.expense-workspace-tabs,.finance-hub-tabs,.finance-period-tabs) button {border-radius:8px;min-height:36px}
+.workspace-v10 .content :is(.expense-workspace-tabs,.finance-hub-tabs,.finance-period-tabs) button[aria-selected=true] {background:#e8f1ff;color:#214d9b}
+.workspace-v10 .content :is(.finance-profit-cards,.finance-hub-kpis,.sales-kpi-grid) :is(b,strong) {font-variant-numeric:tabular-nums}
+.workspace-v10 .tf-metric-details {margin-top:8px;color:var(--tf-muted);font-size:12px}
+.workspace-v10 .tf-metric-details summary {cursor:pointer;padding:6px 0;color:var(--tf-primary);font-weight:650}
+.workspace-v10 .tf-metric-details tbody th {background:#f9fbff;white-space:nowrap}
+.workspace-v10 .tf-home-chart {padding:10px 0;border-top:1px solid var(--tf-line);margin-top:10px}
+.workspace-v10 .tf-home-chart b {font-size:13px}
+.workspace-v10 .tf-home-bars {display:grid;grid-template-columns:repeat(var(--tf-bar-count), minmax(0,1fr));gap:3px;margin-top:6px;text-align:center}
+.workspace-v10 .tf-home-bars > div {min-width:0}
+.workspace-v10 .tf-home-bars span {position:relative;display:block;height:70px;background:linear-gradient(transparent 49%,#dce6f2 49% 51%,transparent 51%)}
+.workspace-v10 .tf-home-bars i {position:absolute;bottom:50%;left:23%;width:54%;background:#2c62cd;border-radius:4px 4px 0 0}
+.workspace-v10 .tf-home-bars i.negative {top:50%;bottom:auto;background:#b65233;border-radius:0 0 4px 4px}
+.workspace-v10 .tf-home-bars small {color:var(--tf-muted);font-size:10px}
+@media(max-width:760px){
+  .workspace-v10 .content :is(.finance-profit-cards,.finance-hub-kpis) {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .workspace-v10 .content :is(.receipt-review-filters,.finance-hub-search) {display:grid;grid-template-columns:minmax(0,1fr)}
+  .workspace-v10 .content :is(.receipt-review-filters,.finance-hub-search) :is(input,select) {width:100%}
+}
