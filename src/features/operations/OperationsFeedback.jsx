@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, attendanceIssues, kstDate, recentCompletedWeek, validAttendanceCorrection } from '../../../shared/operations.js';
 import { correctAttendance, loadOperations } from './operationsApi';
 import { readViewCache, writeViewCache } from '../../lib/viewCache';
+import { CorrectionEvidence } from '../attendance/CorrectionEvidence';
+import { correctionRef, minutesEvidence } from '../attendance/reviewEvidence';
 import SalesAnalysisReport from './SalesAnalysisReport';
 
 const number = value => Math.round(value).toLocaleString('ko-KR');
@@ -85,18 +87,41 @@ export function WeeklyFeedback({ organizationId, accountId, detailed = false, in
     {data && (!data.connected ? <p className="ops-status">연결된 매출 데이터가 없습니다. 운영 설정에서 POS 연결을 확인해 주세요.</p> : <SalesAnalysisReport data={data} detailed={detailed} statusLabel={statusLabel} time={time} onOpenDetail={() => onNavigate('sales', { from })}/>)}
   </section>;
 }
-export function AttendanceIssueList({ employees, leaves, organizationId, context, canCorrect, onRefresh, onBack, onOpenSchedule }) {
+export function AttendanceIssueList({ employees, leaves, organizationId, context, canCorrect, onRefresh, onBack, onOpenSchedule, renewalEnabled = false, ownerEvidence = false, payrollPolicy }) {
   const now = useNow();
   const [type, setType] = useState(context.issueType);
   const [selected, setSelected] = useState(null);
   const [page, setPage] = useState(context.page || 0);
   const [notice, setNotice] = useState('');
+  const [outcome, setOutcome] = useState(null), [showEvidence, setShowEvidence] = useState(false);
+  const focusQueue = useRef(null), heading = useRef(null), rowNodes = useRef(new Map());
+  const returnToQueue = () => { setOutcome(null); setShowEvidence(false); setSelected(null); };
   const issues = attendanceIssues(employees, { from: context.from, to: context.to, now, leaves });
   const rows = issues.filter(issue => issue.types.includes(type));
   const currentPage = Math.min(page, Math.max(0, Math.ceil(rows.length / 10) - 1));
-  return <div className="ops-workspace"><button className="ops-back" onClick={onBack}>← {context.returnTo?.id === 'payroll' ? '급여 관리로' : '홈으로'}</button><section className="card ops-card"><div className="ops-heading"><div><p className="ops-eyebrow">근태 확인</p><h1>{issueLabels[type]}</h1><p>{context.from} ~ {context.to} · {rows.length}건</p></div><button className="outline" onClick={async () => { try { await onRefresh(); setNotice('최신 기록을 불러왔습니다.'); } catch { setNotice('새로고침하지 못했습니다. 이전 기록을 표시합니다.'); } }}>새로고침</button></div><div className="ops-tabs">{Object.entries(issueLabels).map(([key, label]) => <button aria-pressed={type === key} onClick={() => { setType(key); setPage(0); setSelected(null); }} key={key}>{label} ({issues.filter(issue => issue.types.includes(key)).length})</button>)}</div><p className="ops-note">조회만으로 항목이 사라지지 않습니다. 실제 출퇴근 또는 승인된 스케줄이 수정되면 다시 계산합니다.</p>{notice && <p role="status" className="ops-warning">{notice}</p>}{selected ? <AttendanceCorrection key={selected.key} issue={selected} organizationId={organizationId} canCorrect={canCorrect} onOpenSchedule={() => onOpenSchedule?.(selected, { issueType: type, page: currentPage })} onClose={() => setSelected(null)} onSaved={async () => { setNotice('정정 기록을 저장했습니다.'); setSelected(null); try { await onRefresh(); } catch { setNotice('저장은 완료됐지만 목록 갱신에 실패했습니다. 새로고침해 주세요.'); } }}/>: <>{rows.slice(currentPage * 10, currentPage * 10 + 10).map(issue => <button className="ops-task" key={issue.key} onClick={() => setSelected(issue)}><span><b>{issue.employee.name} · {issue.date}</b><small>{issue.employee.team} · 출근 {time(issue.record?.checked_in_at)} · 퇴근 {time(issue.record?.checked_out_at)}</small><small>{issue.schedule?.is_day_off ? '승인 일정: 휴무' : issue.schedule ? `예정 ${issue.schedule.starts_at?.slice(0, 5)}–${issue.schedule.ends_at?.slice(0, 5)}` : '승인된 근무 일정 없음'}</small></span><strong>기록 확인 ›</strong></button>)}{!rows.length && <p className="ops-status">이 기간에 해당하는 확인 항목이 없습니다.</p>}{rows.length > 10 && <div className="ops-controls"><button className="outline" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>이전</button><span>{currentPage + 1} / {Math.ceil(rows.length / 10)}</span><button className="outline" disabled={(currentPage + 1) * 10 >= rows.length} onClick={() => setPage(currentPage + 1)}>다음</button></div>}</>}</section></div>;
+  useEffect(() => {
+    if (selected || outcome || focusQueue.current === null) return;
+    const target = rowNodes.current.get(focusQueue.current) || heading.current;
+    focusQueue.current = null; target?.focus();
+  }, [selected, outcome, currentPage, rows.length]);
+  const savedCorrection = async data => {
+    setNotice('정정 기록을 저장했습니다.');
+    if (renewalEnabled) {
+      const onPage = rows.slice(currentPage * 10, currentPage * 10 + 10);
+      const pos = onPage.findIndex(row=>row.key===selected.key);
+      focusQueue.current = onPage[pos+1]?.key || onPage[pos-1]?.key || '';
+      setOutcome({data, ref:correctionRef(organizationId,selected,data)});
+    }
+    setSelected(null);
+    try { await onRefresh(); }
+    catch { setNotice('저장은 완료됐지만 목록 갱신에 실패했습니다. 새로고침해 주세요.'); }
+  };
+  return <div className="ops-workspace"><button className="ops-back" onClick={onBack}>← {context.returnTo?.id === 'payroll' ? '급여 관리로' : '홈으로'}</button><section className="card ops-card"><div className="ops-heading"><div><p className="ops-eyebrow">근태 확인</p><h1 ref={heading} tabIndex={-1}>{issueLabels[type]}</h1><p>{context.from} ~ {context.to} · {rows.length}건</p></div><button className="outline" onClick={async () => { try { await onRefresh(); setNotice('최신 기록을 불러왔습니다.'); } catch { setNotice('새로고침하지 못했습니다. 이전 기록을 표시합니다.'); } }}>새로고침</button></div><div className="ops-tabs">{Object.entries(issueLabels).map(([key, label]) => <button aria-pressed={type === key} onClick={() => { setType(key); setPage(0); returnToQueue(); }} key={key}>{label} ({issues.filter(issue => issue.types.includes(key)).length})</button>)}</div><p className="ops-note">조회만으로 항목이 사라지지 않습니다. 실제 출퇴근 또는 승인된 스케줄이 수정되면 다시 계산합니다.</p>{notice && <p role="status" className="ops-warning">{notice}</p>}{outcome ? showEvidence && outcome.ref && ownerEvidence
+      ? <CorrectionEvidence refKey={outcome.ref} saved={outcome.data} onBack={returnToQueue}/>
+      : <section className="ops-correction renewal-correction"><h2>정정 저장 결과</h2><p className="ops-note">기록만 저장했습니다. 저장된 급여나 마감 금액은 변경하지 않았습니다.</p><div className="ops-controls">{ownerEvidence && outcome.ref && <button className="submit" type="button" onClick={()=>setShowEvidence(true)}>같은 기록의 급여 산출 근거 보기</button>}<button className="outline" type="button" onClick={returnToQueue}>검토 목록으로</button></div></section>
+    : selected ? <AttendanceCorrection key={selected.key} issue={selected} organizationId={organizationId} canCorrect={canCorrect} renewalEnabled={renewalEnabled} payrollPolicy={payrollPolicy} onOpenSchedule={() => onOpenSchedule?.(selected, { issueType: type, page: currentPage })} onClose={() => {if(renewalEnabled)focusQueue.current=selected.key;setSelected(null)}} onSaved={savedCorrection}/>: <>{rows.slice(currentPage * 10, currentPage * 10 + 10).map(issue => <button className="ops-task" key={issue.key} ref={node=>node?rowNodes.current.set(issue.key,node):rowNodes.current.delete(issue.key)} onClick={() => setSelected(issue)}><span><b>{issue.employee.name} · {issue.date}</b><small>{issue.employee.team} · 출근 {time(issue.record?.checked_in_at)} · 퇴근 {time(issue.record?.checked_out_at)}</small><small>{issue.schedule?.is_day_off ? '승인 일정: 휴무' : issue.schedule ? `예정 ${issue.schedule.starts_at?.slice(0, 5)}–${issue.schedule.ends_at?.slice(0, 5)}` : '승인된 근무 일정 없음'}</small></span><strong>기록 확인 ›</strong></button>)}{!rows.length && <p className="ops-status">이 기간에 해당하는 확인 항목이 없습니다.</p>}{rows.length > 10 && <div className="ops-controls"><button className="outline" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>이전</button><span>{currentPage + 1} / {Math.ceil(rows.length / 10)}</span><button className="outline" disabled={(currentPage + 1) * 10 >= rows.length} onClick={() => setPage(currentPage + 1)}>다음</button></div>}</>}</section></div>;
 }
-function AttendanceCorrection({ issue, organizationId, canCorrect, onClose, onSaved, onOpenSchedule }) {
+function AttendanceCorrection({ issue, organizationId, canCorrect, onClose, onSaved, onOpenSchedule, renewalEnabled, payrollPolicy }) {
   const local = value => value ? new Date(Date.parse(value) + 9 * 3600000).toISOString().slice(0, 19) : '';
   const [checkedIn, setCheckedIn] = useState(local(issue.record?.checked_in_at));
   const [checkedOut, setCheckedOut] = useState(local(issue.record?.checked_out_at));
@@ -106,11 +131,15 @@ function AttendanceCorrection({ issue, organizationId, canCorrect, onClose, onSa
     if (!validAttendanceCorrection({ date: issue.date, checkedIn, checkedOut, reason, requireCheckout: issue.types.includes('checkout') })) { setError('출근 날짜, 퇴근 시각, 정정 사유를 확인해 주세요.'); return; }
     if (!confirm) { setConfirm(true); return; }
     setBusy(true);
-    try { await correctAttendance({ organizationId, issue, checkedIn, checkedOut, reason }); await onSaved(); }
+    try { const saved = await correctAttendance({ organizationId, issue, checkedIn, checkedOut, reason }); await onSaved(saved); }
     catch (next) { setError(next.message || '정정 기록을 저장하지 못했습니다.'); setConfirm(false); }
     finally { setBusy(false); }
   };
-  return <div className="ops-correction"><button className="ops-back" disabled={busy} onClick={onClose}>← 확인 목록</button><h2>{issue.employee.name} · {issue.date}</h2><p>기존 출근 {time(issue.record?.checked_in_at)} / 퇴근 {time(issue.record?.checked_out_at)}</p>{issue.types.includes('schedule') && <p className="ops-warning">출퇴근 시각이 맞다면 스케줄 관리에서 해당 날짜의 근무를 확인하세요. 기록 정정만으로 일정 불일치가 해소되지는 않습니다.{canCorrect && onOpenSchedule && <button type="button" className="outline" disabled={busy} onClick={onOpenSchedule}>이 날짜 스케줄 확인</button>}</p>}{canCorrect ? <form onSubmit={save}><fieldset disabled={busy || confirm}><label>출근 시각 (한국 시간)<input type="datetime-local" step="1" required value={checkedIn} onChange={event => setCheckedIn(event.target.value)}/></label><label>퇴근 시각 (한국 시간)<input type="datetime-local" step="1" required={issue.types.includes('checkout')} value={checkedOut} onChange={event => setCheckedOut(event.target.value)}/></label><label>정정 사유<textarea required minLength={2} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} placeholder="실제 근무 사실을 확인한 근거를 남겨 주세요."/></label></fieldset>{confirm && <p className="ops-warning">위 시각으로 실제 근태를 정정합니다. 기존 값과 정정 사유가 이력에 남으며, 급여 초안은 별도로 다시 검토해야 합니다.</p>}{error && <p role="alert" className="ops-error">{error}</p>}<div className="ops-controls">{confirm && <button type="button" className="outline" disabled={busy} onClick={() => setConfirm(false)}>다시 수정</button>}<button className="submit" disabled={busy}>{busy ? '저장 중…' : confirm ? '정정 내용 저장' : '정정 내용 확인'}</button></div></form> : <p className="ops-note">조회 권한으로 열었습니다. 정정은 최고관리자에게 요청해 주세요.</p>}</div>;
+  const base = renewalEnabled ? minutesEvidence(issue.record, issue.schedule ? [issue.schedule] : [], payrollPolicy) : null;
+  const proposed = renewalEnabled ? minutesEvidence({...issue.record, staff_id:issue.employee.id, work_date:issue.date,
+    checked_in_at:checkedIn && checkedIn+'+09:00', checked_out_at:checkedOut && checkedOut+'+09:00'}, issue.schedule ? [issue.schedule] : [], payrollPolicy) : null;
+  const min = n=>n===undefined?'계산 보류':Math.round(n)+'분';
+  return <div className="ops-correction"><button className="ops-back" disabled={busy} onClick={onClose}>← 확인 목록</button><h2>{issue.employee.name} · {issue.date}</h2><p>기존 출근 {time(issue.record?.checked_in_at)} / 퇴근 {time(issue.record?.checked_out_at)}</p>{renewalEnabled && <dl className="renewal-evidence"><div><dt>예정</dt><dd>{issue.schedule?.starts_at ? issue.schedule.starts_at.slice(0,5)+'–'+(issue.schedule?.ends_at?.slice(0,5)||'미기록'):'승인 일정 없음'}</dd></div><div><dt>차감 휴게</dt><dd>{min(proposed?.breakMinutes)}</dd></div><div><dt>지급시간 예상</dt><dd>{min(base?.payableMinutes)} → {min(proposed?.payableMinutes)}</dd></div></dl>}{issue.types.includes('schedule') && <p className="ops-warning">출퇴근 시각이 맞다면 스케줄 관리에서 해당 날짜의 근무를 확인하세요. 기록 정정만으로 일정 불일치가 해소되지는 않습니다.{canCorrect && onOpenSchedule && <button type="button" className="outline" disabled={busy} onClick={onOpenSchedule}>이 날짜 스케줄 확인</button>}</p>}{canCorrect ? <form onSubmit={save}><fieldset disabled={busy || confirm}><label>출근 시각 (한국 시간)<input type="datetime-local" step="1" required value={checkedIn} onChange={event => setCheckedIn(event.target.value)}/></label><label>퇴근 시각 (한국 시간)<input type="datetime-local" step="1" required={issue.types.includes('checkout')} value={checkedOut} onChange={event => setCheckedOut(event.target.value)}/></label><label>정정 사유<textarea required minLength={2} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} placeholder="실제 근무 사실을 확인한 근거를 남겨 주세요."/></label></fieldset>{confirm && <p className="ops-warning">위 시각으로 실제 근태를 정정합니다. 기존 값과 정정 사유가 이력에 남으며, 급여 초안은 별도로 다시 검토해야 합니다.</p>}{error && <p role="alert" className="ops-error">{error}</p>}<div className="ops-controls">{confirm && <button type="button" className="outline" disabled={busy} onClick={() => setConfirm(false)}>다시 수정</button>}<button className="submit" disabled={busy}>{busy ? '저장 중…' : confirm ? '정정 내용 저장' : '정정 내용 확인'}</button></div></form> : <p className="ops-note">조회 권한으로 열었습니다. 정정은 최고관리자에게 요청해 주세요.</p>}</div>;
 }
 
 export function CardReviewList({ organizationId, accountId, month, onBack, onOpenReviewQueue }) {

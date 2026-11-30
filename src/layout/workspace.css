@@ -50,3 +50,7 @@
 #workspace-drawer nav button {border:1px solid #d9e5f4;background:white;color:inherit;text-align:left;display:flex;align-items:center;gap:7px;min-height:40px;padding:5px 8px;border-radius:8px;cursor:pointer}
 #workspace-drawer nav button.active {background:#e8f0ff;color:#1e50a6;border-color:#bfd3f6}
 @media(prefers-reduced-motion:reduce) {.app.workspace-v10 > .sidebar {transition:none}}
+.workspace-v10 .renewal-evidence{display:grid;gap:6px;margin:8px 0}
+.workspace-v10 .renewal-evidence>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px;padding:8px 10px;background:#f1f6fd;border-radius:8px}
+.workspace-v10 .renewal-evidence dt{color:#405a80}.workspace-v10 .renewal-evidence dd{margin:0;text-align:right;font-weight:700;overflow-wrap:anywhere}
+.workspace-v10 .renewal-correction{min-width:0}

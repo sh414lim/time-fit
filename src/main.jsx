@@ -9663,7 +9663,12 @@ function App() {
     ),
     attendance: navigationContext.issueType ? (
       <AttendanceIssueList
-        key={authContext.membership?.organization_id}
+        key={process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1"
+          ? `${authContext.session?.user?.id}:${authContext.membership?.organization_id}:${navigationContext.issueType}:${navigationContext.from}:${navigationContext.to}`
+          : authContext.membership?.organization_id}
+        renewalEnabled={process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1"}
+        ownerEvidence={Boolean(authContext.isOrganizationOwner)}
+        payrollPolicy={organizationSettings}
         employees={employees}
         leaves={leaveRequests}
         organizationId={authContext.membership?.organization_id}

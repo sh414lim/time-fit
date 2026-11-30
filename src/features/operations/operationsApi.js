@@ -12,10 +12,11 @@ export async function loadOperations(organizationId, scope, filters = {}, signal
 }
 
 export async function correctAttendance({ organizationId, issue, checkedIn, checkedOut, reason }) {
-  const { error } = await supabase.rpc('timefit_user_correct_attendance', {
+  const { data, error } = await supabase.rpc('timefit_user_correct_attendance', {
     p_organization_id: organizationId, p_staff_id: issue.employee.id, p_work_date: issue.date,
     p_checked_in_at: `${checkedIn}+09:00`, p_checked_out_at: checkedOut ? `${checkedOut}+09:00` : null,
     p_reason: reason, p_expected_updated_at: issue.record?.updated_at || null,
   });
   if (error) throw error;
+  return data;
 }
