@@ -2934,6 +2934,7 @@ function Dashboard({
   canSchedule = false,
   dataError,
 }) {
+  const renewalEnabled = process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1";
   const todayScheduled = (schedules[todayKey] || []).filter(
     ([, time, , , , , , , approval]) =>
       time !== "휴무" && time !== "연차" && approval === "approved",
@@ -2981,20 +2982,27 @@ function Dashboard({
     dataError || lateCount || todayMissingCount,
   );
   return (
-    <>
+    <div className={renewalEnabled ? "tf-overview" : undefined} style={renewalEnabled ? undefined : { display: "contents" }}>
+      {renewalEnabled && (
+        <header className="tf-screen-heading">
+          <p>매장 운영 <span aria-hidden="true">/</span> 현황</p>
+          <h1>오늘의 운영</h1>
+          <p>오늘 처리할 일, 출퇴근, 스케줄과 매출 흐름을 확인하세요.</p>
+        </header>
+      )}
       <section
         className={`dashboard-command ${operationNeedsAttention ? "needs-attention" : "stable"}`}
         aria-labelledby="dashboard-command-title"
       >
         <div className="dashboard-command-copy">
           <p className="date-label">{today} · 오늘 운영</p>
-          <h1 id="dashboard-command-title">
+          {React.createElement(renewalEnabled ? "h2" : "h1", { id: "dashboard-command-title" },
             {dataError
               ? "일부 데이터를 다시 확인해 주세요"
               : operationNeedsAttention
                 ? "오늘 확인할 운영 항목이 있어요"
-                : "오늘 운영은 정상이에요"}
-          </h1>
+                : "오늘 운영은 정상이에요")}
+
           <p>
             {dataError
               ? "마지막 정상 기록을 표시하고 있습니다."
@@ -3017,6 +3025,7 @@ function Dashboard({
           )}
         </div>
         <div className="dashboard-command-facts" aria-label="오늘 운영 요약">
+          {renewalEnabled && dataError ? <p className="tf-inline-note">최신 근태 지표를 확인할 수 없습니다.</p> : <>
           <span>
             <b>{workingCount}</b>근무 중
           </span>
@@ -3029,9 +3038,11 @@ function Dashboard({
           <span className={todayMissingCount ? "warning" : ""}>
             <b>{todayMissingCount}</b>미출근 확인
           </span>
+          </>}
         </div>
       </section>
       <OperationsHome
+        renewalEnabled={renewalEnabled}
         dataError={dataError}
         employees={employees}
         leaves={leaveRequests}
@@ -3156,7 +3167,7 @@ function Dashboard({
           </section>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
