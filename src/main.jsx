@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { WorkspaceShell } from './layout/WorkspaceShell';
 import QRCode from 'qrcode';
 import { openPayrollPrintView } from './payrollPdf';
 import { scheduledPayroll } from './payrollComparison';
@@ -10541,79 +10542,23 @@ function App() {
     employees.map((employee) => [employee.name, employee]),
   );
   return (
-    <div className={`app ${mode}`}>
-      <aside className="sidebar">
-        <div className="brand">
-          <span>✓</span>
-          <b>timefit</b>
-        </div>
-        <nav className={mode === "manager" ? "manager-sidebar-nav" : ""}>
-          {mode === "manager" ? (
-            <>
-              {permittedNav
-                .filter(([id]) => id === "dashboard")
-                .map(([id, label, icon]) => (
-                  <button
-                    key={id}
-                    className={active === id ? "active" : ""}
-                    onClick={() => navigateManager(id)}
-                  >
-                    <i>{icon}</i>
-                    <span>{label}</span>
-                  </button>
-                ))}
-              {permittedGroups.map((group) => {
-                const items = permittedNav.filter(
-                  ([id]) => id !== "dashboard" && group.items.includes(id),
-                );
-                return items.length ? (
-                  <div className="manager-sidebar-section" key={group.id}>
-                    <span className="manager-sidebar-heading">
-                      {group.label}
-                    </span>
-                    {items.map(([id, label, icon]) => (
-                      <button
-                        key={id}
-                        className={active === id ? "active" : ""}
-                        onClick={() => navigateManager(id)}
-                      >
-                        <i>{icon}</i>
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null;
-              })}
-            </>
-          ) : (
-            employeeNav.map(([id, label, icon]) => (
-              <button
-                key={id}
-                className={active === id ? "active" : ""}
-                onClick={() => navigateEmployee(id)}
-              >
-                <i>{icon}</i>
-                <span>{label}</span>
-              </button>
-            ))
-          )}
-        </nav>
-        <div className="store">
-          <small>현재 {mode === "manager" ? "사업장" : "계정"}</small>
-          <b>
-            {authContext.membership?.timefit_user_organizations?.name ||
-              (mode === "manager" ? "타임핏 성수점" : "직원 초대 대기")}
-          </b>
-          <span>
-            {mode === "manager"
-              ? managerIdentity
-              : authContext.profile?.display_name || ""}
-          </span>
-        </div>
-      </aside>
-      <main>
+    <WorkspaceShell
+      mode={mode}
+      renewalEnabled={process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1"}
+      nav={{
+        items: mode === "manager" ? permittedNav : employeeNav,
+        groups: permittedGroups,
+        active,
+        onNavigate: mode === "manager" ? navigateManager : navigateEmployee,
+        organizationName:
+          authContext.membership?.timefit_user_organizations?.name ||
+          (mode === "manager" ? "타임핏 성수점" : "직원 초대 대기"),
+        identity: mode === "manager" ? managerIdentity : authContext.profile?.display_name || "",
+      }}
+      header={(navigationToggle) => (
         <header>
           <div className="header-leading">
+            {navigationToggle}
             <div className="header-brand">
               <span>✓</span>
               <b>timefit</b>
@@ -10646,6 +10591,9 @@ function App() {
             </b>
           </button>
         </header>
+      )}
+    >
+      {{ main: (
         <div className="content">
           {workforceLoading && hasWorkforceSnapshot && (
             <div className="workforce-status" role="status">
@@ -10698,7 +10646,7 @@ function App() {
             </div>
           )}
         </div>
-      </main>
+      ), overlays: (<>
       <nav className="mobile-nav">
         {mobileNav.map(([id, label, icon]) => (
           <button
@@ -11138,7 +11086,8 @@ function App() {
           </div>
         </Modal>
       )}
-    </div>
+      </>) }}
+    </WorkspaceShell>
   );
 }
 

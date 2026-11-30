@@ -1,0 +1,52 @@
+/* WEB-R01 v10 workspace styling is opt-in. The legacy and employee shell markup remains intact. */
+.app.workspace-v10 {
+  --workspace-ink: #152b50;
+  --workspace-rail: #0b285a;
+  --workspace-wash: #f1f5fb;
+  --workspace-line: #dfe7f1;
+  --workspace-accent: #2360c5;
+  background: var(--workspace-wash);
+}
+.app.workspace-v10 > .sidebar {
+  width: 208px;
+  padding: 15px 10px;
+  background: linear-gradient(160deg,#0b285a,#10356d);
+  border: 0;
+  color: #f0f6ff;
+  transition: width .17s ease;
+}
+.workspace-v10 > .sidebar .brand {color:#fff;margin:0 3px 23px}
+.workspace-v10 > .sidebar .brand span {background:#e8f2ff;color:#18478d;flex:none}
+.workspace-v10 > .sidebar nav button {color:#e0eafe;border-radius:9px;padding:7px 8px}
+.workspace-v10 > .sidebar nav button:hover {background:#ffffff1e;color:#fff}
+.workspace-v10 > .sidebar nav button.active {background:var(--workspace-accent);color:#fff}
+.workspace-v10 > .sidebar .manager-sidebar-heading {display:block;color:#bcd0ef}
+.workspace-v10 > .sidebar .manager-sidebar-section {border-color:#ffffff26}
+.workspace-v10 > .sidebar .store {background:#ffffff13;color:#eff5ff;border-color:#ffffff23;overflow-wrap:anywhere}
+.workspace-v10 > .sidebar .store small,.workspace-v10 > .sidebar .store span {color:#c4d5f0}
+.app.workspace-v10 > main {min-width:0}
+.app.workspace-v10 > main > header {background:var(--workspace-wash);border-color:var(--workspace-line)}
+.workspace-v10-toggle {display:inline-grid;place-items:center;min-width:38px;min-height:38px;background:#fff;border:1px solid #c6d6ec;border-radius:9px;color:var(--workspace-ink);flex:none;cursor:pointer}
+.workspace-v10-toggle:hover {background:#e8f0ff}
+.workspace-v10-toggle:focus-visible,.workspace-v10 nav button:focus-visible,.workspace-drawer-head button:focus-visible {outline:2px solid #2c73e7;outline-offset:2px}
+@media(min-width:761px) {
+  .app.workspace-v10.workspace-v10-compact > .sidebar {width:60px;padding-inline:8px}
+  .workspace-v10-compact > .sidebar nav button {justify-content:center;padding-inline:4px}
+  .workspace-v10-compact > .sidebar .brand b,.workspace-v10-compact > .sidebar nav button span,
+  .workspace-v10-compact > .sidebar .manager-sidebar-heading,.workspace-v10-compact > .sidebar .store {display:none}
+}
+@media(max-width:760px) {
+  .app.workspace-v10 > .sidebar {display:none}
+  .app.workspace-v10 > main > header .header-leading {gap:7px}
+  .app.workspace-v10 > main > header .header-leading > .manager-menu-groups {min-width:0;overflow:auto}
+}
+#workspace-drawer {width:min(300px,90vw);height:100dvh;max-width:none;max-height:none;margin:0;padding:15px;overflow:auto;border:0;background:var(--workspace-wash);color:var(--workspace-ink);border-radius:0 13px 13px 0}
+#workspace-drawer::backdrop {background:#0b285a66}
+.workspace-drawer-head {display:flex;justify-content:space-between;align-items:center;gap:8px}
+.workspace-drawer-head h2 {font-size:18px}
+.workspace-drawer-head button {width:38px;min-height:38px;border:1px solid #ccdbee;background:white;border-radius:8px;color:inherit;cursor:pointer;font-size:20px}
+#workspace-drawer nav {display:grid;gap:4px}
+#workspace-drawer .manager-sidebar-heading {display:block;color:#465e7d;padding-inline:6px}
+#workspace-drawer nav button {border:1px solid #d9e5f4;background:white;color:inherit;text-align:left;display:flex;align-items:center;gap:7px;min-height:40px;padding:5px 8px;border-radius:8px;cursor:pointer}
+#workspace-drawer nav button.active {background:#e8f0ff;color:#1e50a6;border-color:#bfd3f6}
+@media(prefers-reduced-motion:reduce) {.app.workspace-v10 > .sidebar {transition:none}}
