@@ -4803,6 +4803,7 @@ function Payroll({
   initialMonth,
   onOpenAttendance,
   organizationId,
+  organizationName,
   accountId,
 }) {
   const [month, setMonth] = useState(initialMonth || todayKey.slice(0, 7));
@@ -4820,6 +4821,12 @@ function Payroll({
   );
   const [source, setSource] = useState(initialSnapshot.current?.source || null);
   const [loading, setLoading] = useState(!initialSnapshot.current);
+  const [downloadScope, setDownloadScope] = useState(initialSnapshot.current ? cacheKey : null);
+  const activeScope = useRef(null);
+  useEffect(() => {
+    activeScope.current = cacheKey;
+    return () => { activeScope.current = null; };
+  }, [cacheKey]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const bounds = (value) => {
@@ -4843,6 +4850,7 @@ function Payroll({
         });
         setWorkspace(nextWorkspace);
         setSource(workforce);
+        setDownloadScope(cacheKey);
       })
       .catch((error) =>
         setMessage(error.message || "급여 데이터를 불러오지 못했습니다."),
@@ -4854,10 +4862,12 @@ function Payroll({
     if (cached) {
       setWorkspace(cached.workspace);
       setSource(cached.source);
+      setDownloadScope(cacheKey);
       setLoading(false);
     } else {
       setWorkspace({ contracts: [], draft: null, lines: [] });
       setSource(null);
+      setDownloadScope(null);
       refresh();
     }
   }, [cacheKey]);
@@ -5037,6 +5047,11 @@ function Payroll({
             return {
               staffId: row.staffId,
               date: record.work_date,
+              attendanceId: record.id,
+              scheduleStart: schedule?.starts_at ?? null,
+              scheduleEnd: schedule?.ends_at ?? null,
+              checkIn: record.checked_in_at,
+              checkOut: record.checked_out_at,
               shiftName: schedule?.shift_name || "스케줄 없음",
               scheduledTime: schedule
                 ? `${String(schedule.starts_at).slice(0, 5)}~${String(schedule.ends_at).slice(0, 5)}`
@@ -5132,29 +5147,22 @@ function Payroll({
       setBusy(false);
     }
   };
-  const downloadCsv = () => {
-    const csv = [
-      "직원,급여 형태,적용 단가,실근무시간,완료 근무일,승인 휴가,급여 초안",
-      ...rows.map((row) =>
-        [
-          row.name,
-          row.payType,
-          Math.round(row.rate),
-          formatHours(row.workedMinutes),
-          row.completedDays,
-          row.leaveDays,
-          Math.round(row.estimatedTotal),
-        ].join(","),
-      ),
-    ].join("\n");
-    const href = URL.createObjectURL(
-      new Blob([`\ufeff${csv}`], { type: "text/csv;charset=utf-8;" }),
-    );
-    const link = document.createElement("a");
-    link.href = href;
-    link.download = `timefit-payroll-draft-${month}.csv`;
-    link.click();
-    URL.revokeObjectURL(href);
+  const downloadExcel = async () => {
+    if (loading || !cacheKey || downloadScope !== cacheKey || !rows.length) return;
+    try {
+      const { payrollDraftExcel } = await import('./payrollExcel');
+      const bytes = await payrollDraftExcel({ month, siteName: organizationName, rows,
+        details: payrollDetails, staff: source?.staff, savedDraft: Boolean(workspace.draft) });
+      if (activeScope.current !== cacheKey) return;
+      const href = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = `timefit-급여명세-초안-${month}.xlsx`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch {
+      setMessage("Excel 급여명세를 다운로드하지 못했습니다.");
+    }
   };
   return (
     <>
@@ -5237,10 +5245,10 @@ function Payroll({
           </button>
           <button
             className="outline"
-            disabled={!rows.length}
-            onClick={downloadCsv}
+            disabled={loading || !cacheKey || downloadScope !== cacheKey || !rows.length}
+            onClick={downloadExcel}
           >
-            CSV 다운로드
+            Excel 다운로드
           </button>
         </div>
       </section>
@@ -9811,6 +9819,7 @@ function App() {
         </button>
         <Payroll
           organizationId={authContext.membership?.organization_id}
+          organizationName={authContext.membership?.timefit_user_organizations?.name}
           accountId={authContext.session?.user?.id}
           initialMonth={navigationContext.month}
           onOpenAttendance={
