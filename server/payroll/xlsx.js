@@ -28,7 +28,7 @@ export async function payrollWorkbook(run,{preview=false}={}) {
   const totals=list.map(s=>[ref(s),s.employee.name,wageLabel(s.wageType),s.attendance.actualMinutes,s.gross,s.deduction,s.net]);
   const summary=sheet('급여요약',['사원 식별','성명','급여형태','실근무(분)','지급합계','공제합계','실지급액'],totals,{amounts:[5,6,7]});
   summary.addRow(['정산 총계',list.length,null,sum(list.map(s=>s.attendance.actualMinutes)),sum(list.map(s=>s.gross)),sum(list.map(s=>s.deduction)),sum(list.map(s=>s.net))]).font={bold:true};
-  sheet('급여대장',['사원 식별','성명','입사일','업무','소속','급여형태','지급일','근무일수','실근무(분)','정산(분)','기본(분)','연장(분)','야간(분)','휴일(분)','주휴(분)','지급합계','공제합계','실지급액'],
+  sheet('급여대장',['사원 식별','성명','입사일','업무','소속','급여형태',r.actualPayDate?'지급일':'지급 예정일','근무일수','실근무(분)','정산(분)','기본(분)','연장(분)','야간(분)','휴일(분)','주휴(분)','지급합계','공제합계','실지급액'],
     list.map(s=>[ref(s),s.employee.name,toDate(s.employee.hireDate),s.employee.job,s.employee.department,wageLabel(s.wageType),toDate(r.actualPayDate||r.scheduledPayDate),
       s.attendance.workDays,s.attendance.actualMinutes,s.attendance.payableMinutes,s.attendance.regularMinutes,s.attendance.overtimeMinutes,
       s.attendance.nightMinutes,s.attendance.holidayMinutes,s.attendance.weeklyPaidMinutes,s.gross,s.deduction,s.net]),{amounts:[16,17,18],dates:[3,7]});

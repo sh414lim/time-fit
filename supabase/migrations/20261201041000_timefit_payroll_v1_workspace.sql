@@ -22,6 +22,7 @@ create table timefit_payroll_v1.policy_versions (
 create table timefit_payroll_v1.runs (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.timefit_user_organizations(id),
+  issuer_name text not null check(length(issuer_name) between 1 and 500),
   period_start date not null,
   period_end date not null,
   scheduled_pay_date date not null,

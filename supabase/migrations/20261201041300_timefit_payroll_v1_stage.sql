@@ -4,10 +4,10 @@ create function public.timefit_payroll_v1_stage(
 ) returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
 declare current_run timefit_payroll_v1.runs%rowtype;
  rec jsonb; r_id uuid; staff uuid; gross_amount bigint; deductions_amount bigint;
- attendance jsonb;
+ attendance jsonb; issuer text;
 begin
- if not exists(select 1 from public.timefit_user_organizations where id=p_org and owner_id=p_actor for share)
-   then raise exception 'FORBIDDEN'; end if;
+ select name into issuer from public.timefit_user_organizations where id=p_org and owner_id=p_actor for share;
+ if not found then raise exception 'FORBIDDEN'; end if;
  if p_start is null or p_end is null or p_end-p_start not between 0 and 30 or p_pay_day is null or p_pay_day<p_end
    or jsonb_typeof(p_payload) is distinct from 'array' then raise exception 'INVALID_PAYLOAD'; end if;
  if jsonb_array_length(p_payload) not between 1 and 250 then raise exception 'INVALID_PAYLOAD'; end if;
@@ -16,8 +16,8 @@ begin
    if p_version is distinct from 0 or exists(select 1 from timefit_payroll_v1.runs r
     where r.organization_id=p_org and daterange(r.period_start,r.period_end,'[]') && daterange(p_start,p_end,'[]'))
    then raise exception 'PERIOD_CONFLICT'; end if;
-   insert into timefit_payroll_v1.runs(organization_id,period_start,period_end,scheduled_pay_date,revision,created_by)
-    values(p_org,p_start,p_end,p_pay_day,1,p_actor) returning * into current_run;
+   insert into timefit_payroll_v1.runs(organization_id,issuer_name,period_start,period_end,scheduled_pay_date,revision,created_by)
+    values(p_org,issuer,p_start,p_end,p_pay_day,1,p_actor) returning * into current_run;
  else
    select * into current_run from timefit_payroll_v1.runs where id=p_run and organization_id=p_org for update;
    if not found then raise exception 'RUN_NOT_FOUND'; end if;

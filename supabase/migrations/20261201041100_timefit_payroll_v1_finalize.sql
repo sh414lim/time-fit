@@ -94,8 +94,8 @@ begin
     select max(revision) into next_revision from timefit_payroll_v1.runs
       where organization_id=p_org and period_start=r.period_start and period_end=r.period_end;
     if r.revision<>next_revision then raise exception 'VERSION_CONFLICT'; end if;
-    insert into timefit_payroll_v1.runs (organization_id,period_start,period_end,scheduled_pay_date,revision,previous_run_id,created_by)
-      values (p_org,r.period_start,r.period_end,r.scheduled_pay_date,r.revision+1,r.id,p_actor)
+    insert into timefit_payroll_v1.runs (organization_id,issuer_name,period_start,period_end,scheduled_pay_date,revision,previous_run_id,created_by)
+      values (p_org,r.issuer_name,r.period_start,r.period_end,r.scheduled_pay_date,r.revision+1,r.id,p_actor)
       returning id into next_id;
   end if;
   insert into timefit_payroll_v1.audit(run_id,action,actor_id,reason) values(r.id,p_action,p_actor,p_reason);

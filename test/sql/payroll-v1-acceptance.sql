@@ -8,8 +8,8 @@ insert into public.timefit_user_staff values
  ('30000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002'),
  ('30000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000003');
 insert into public.timefit_user_memberships select organization_id,user_id from public.timefit_user_staff;
-insert into timefit_payroll_v1.runs(id,organization_id,period_start,period_end,scheduled_pay_date,revision,status,created_by)
- values('50000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','2026-11-01','2026-11-30','2026-12-10',1,'CALCULATED','10000000-0000-0000-0000-000000000001');
+insert into timefit_payroll_v1.runs(id,organization_id,issuer_name,period_start,period_end,scheduled_pay_date,revision,status,created_by)
+ values('50000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','가상 사업장','2026-11-01','2026-11-30','2026-12-10',1,'CALCULATED','10000000-0000-0000-0000-000000000001');
 insert into timefit_payroll_v1.snapshots(run_id,staff_id,gross,deduction,payload)
  values('50000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002',2550000,267000,'{"attendance":{"lines":[]}}');
 do $$
@@ -49,6 +49,8 @@ begin
    'attendance','{"lines":[]}'::jsonb,'earnings','[{"amount":2550000}]'::jsonb,'deductions','[{"amount":267000}]'::jsonb,
    'reviewEvidence','synthetic','currency','KRW','gross',2550000,'deduction',267000,'net',2283000)));
  if b->>'status'<>'CALCULATED' or b->>'lockVersion'<>'1' then raise exception 'BAD STAGED RUN';end if;
+ update public.timefit_user_organizations set name='변경된 가상 사업장' where id=org;
+ if public.timefit_payroll_v1_document_source(org,r,_owner,staff)->>'issuerName'<>'가상 사업장' then raise exception 'ISSUER SNAPSHOT CHANGED';end if;
  if jsonb_array_length(public.timefit_payroll_v1_document_source(org,r,_owner,staff)->'employees')<>1 then raise exception 'BAD DOCUMENT SOURCE';end if;
  begin perform public.timefit_payroll_v1_document_source(org,r,worker,staff);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'FORBIDDEN' then raise;end if;end;
 end $$;
