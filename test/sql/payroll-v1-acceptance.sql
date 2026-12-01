@@ -43,6 +43,12 @@ begin
  begin perform public.timefit_payroll_v1_own_payslips(stranger,doc);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'DOCUMENT_NOT_FOUND' then raise;end if;end;
  if (public.timefit_payroll_v1_own_payslips(worker,doc)->>'sha256') is distinct from hash then raise exception 'BINARY MISMATCH';end if;
  if (select count(*) from timefit_payroll_v1.delivery_events where document_id=doc)<>2 then raise exception 'BAD EVENT COUNT';end if;
+ -- An offboarded employee cannot retrieve the same statement through the portal.
+ delete from public.timefit_user_memberships where organization_id=org and user_id=worker;
+ if jsonb_array_length(public.timefit_payroll_v1_own_payslips(worker))<>0 then raise exception 'OFFBOARDING LIST';end if;
+ begin perform public.timefit_payroll_v1_own_payslips(worker,doc);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'DOCUMENT_NOT_FOUND' then raise;end if;end;
+ if (select count(*) from timefit_payroll_v1.delivery_events where document_id=doc)<>2 then raise exception 'DENIAL RECORDED AS DOWNLOAD';end if;
+ if (select sha256 from timefit_payroll_v1.payslips where id=doc) is distinct from hash then raise exception 'ORIGINAL DOCUMENT LOST';end if;
  if (select net from timefit_payroll_v1.snapshots where run_id=r)<>2283000 then raise exception 'BAD NET';end if;
  b=public.timefit_payroll_v1_stage(org,(a->>'revisionRunId')::uuid,_owner,0,'2026-11-01','2026-11-30','2026-12-10',
    jsonb_build_array(jsonb_build_object('organizationId',org,'periodStart','2026-11-01','periodEnd','2026-11-30','employee',jsonb_build_object('id',staff),

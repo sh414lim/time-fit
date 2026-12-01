@@ -33,3 +33,25 @@ test('unsafe text never acts as formula/markup and official documents require a 
   run.employees[0].net+=1;
   await assert.rejects(payrollWorkbook(run),/AMOUNT_MISMATCH/);
 });
+
+test('finalized Excel and payslip print template agree on a variable line and actual payment date',async()=>{
+  const run=goldenPayroll();
+  run.actualPayDate='2026-12-11'; // Unlike the scheduled date, tests both output paths' field choice.
+  const s=run.employees[0];
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.load((await payrollWorkbook(run)).bytes);
+  const lines=book.getWorksheet('수당산출');
+  const ot=lines.getRows(4,lines.rowCount-3).find(row=>row.getCell(1).value==='TF-001'&&row.getCell(2).value==='OT');
+  const values=[3,4,5,6,7,8].map(n=>ot.getCell(n).value);
+  assert.deepEqual(values,['연장근로수당',480,'12500','1.5',150000,'480분 ÷ 60 × 12500원 × 1.5']);
+  const register=book.getWorksheet('급여대장');
+  assert.equal(register.getCell('G3').value,'지급일');
+  assert.equal(register.getCell('G4').value.toISOString().slice(0,10),'2026-12-11');
+  const deduction=book.getWorksheet('공제상세');
+  assert.deepEqual([1,3,4].map(n=>deduction.getRow(4).getCell(n).value),['TF-001','확인 공제',267000]);
+  const {html}=payslipTemplate(run,s.employee.id,{documentId:'FIXTURE-1'});
+  assert.match(html,/<label>지급일<\/label>2026-12-11/);
+  assert.match(html,/<tr><td>연장근로수당<\/td><td>480분 ÷ 60 × 12500원 × 1\.5<\/td><td>150,000원<\/td><\/tr>/);
+  assert.match(html,/<tr><td>확인 공제<\/td><td>267,000원<\/td><\/tr>/);
+  assert.match(html,/문서 ID: FIXTURE-1 \/ v1/);
+});
