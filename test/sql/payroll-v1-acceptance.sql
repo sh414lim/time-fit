@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
 begin;
 insert into auth.users select ('10000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid from generate_series(1,4) i;
-insert into public.timefit_user_organizations values
+insert into public.timefit_user_organizations(id,owner_id) values
  ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001'),
  ('20000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000004');
 insert into public.timefit_user_staff values
@@ -49,5 +49,7 @@ begin
    'attendance','{"lines":[]}'::jsonb,'earnings','[{"amount":2550000}]'::jsonb,'deductions','[{"amount":267000}]'::jsonb,
    'reviewEvidence','synthetic','currency','KRW','gross',2550000,'deduction',267000,'net',2283000)));
  if b->>'status'<>'CALCULATED' or b->>'lockVersion'<>'1' then raise exception 'BAD STAGED RUN';end if;
+ if jsonb_array_length(public.timefit_payroll_v1_document_source(org,r,_owner,staff)->'employees')<>1 then raise exception 'BAD DOCUMENT SOURCE';end if;
+ begin perform public.timefit_payroll_v1_document_source(org,r,worker,staff);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'FORBIDDEN' then raise;end if;end;
 end $$;
 rollback;
