@@ -19,3 +19,17 @@ test('manager workspace cannot materialize links absent from pre-authorized item
   });
   assert.deepEqual(groupWorkspaceNavigation([],groups),{home:[],sections:[]});
 });
+
+test('submenus are only derived from permitted pages and preserve owner-only child gates', async () => {
+  const { getWorkspaceSubsections, getWorkspaceSubsection, flattenWorkspaceSubsections } = await import('../src/layout/navigationModel.js');
+  const map = getWorkspaceSubsections([['documents'], ['payroll'], ['employees'], ['settings'], ['constructor']], { staffGroups: ['홀', '주방'] });
+  assert.equal(map.attendance, undefined);
+  assert.equal(Object.hasOwn(map, 'constructor'), false);
+  assert.deepEqual(map.payroll.map(([id]) => id), ['draft','staff']);
+  assert.equal(map.settings.some(([id]) => id === 'accounts'), false);
+  assert.equal(getWorkspaceSubsection(map, 'documents', 'hub:banks'), 'hub:banks');
+  assert.equal(flattenWorkspaceSubsections(map.documents).some(([id]) => id === 'hub:transactions'), true);
+  assert.equal(getWorkspaceSubsection(map, 'employees', 'group:홀'), 'group:홀');
+  assert.equal(getWorkspaceSubsection(map, 'employees', 'group:deleted'), 'all');
+  assert.deepEqual(getWorkspaceSubsections([['payroll']], { isOwner: true }).payroll.map(([id]) => id), ['draft','staff','contracts']);
+});
