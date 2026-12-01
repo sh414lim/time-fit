@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import BreakdownBars from './layout/BreakdownBars';
 import { WorkspaceShell } from './layout/WorkspaceShell';
-import { anchorWorkspacePages, flattenWorkspaceSubsections, getWorkspaceSubsections, getWorkspaceSubsection } from './layout/navigationModel';
 import QRCode from 'qrcode';
 import { openPayrollPrintView } from './payrollPdf';
 import { scheduledPayroll } from './payrollComparison';
@@ -3457,8 +3456,6 @@ function Schedule({
   onReview,
   canManage = false,
   initialDate,
-  workspaceView,
-  onWorkspaceView,
 }) {
   const renewalEnabled = process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1";
   const [monthKey, setMonthKey] = useState(
@@ -3466,9 +3463,7 @@ function Schedule({
   );
   const monthCells = monthDaysFor(monthKey);
   const [selectedDate, setSelectedDate] = useState(initialDate || todayKey);
-  const [localView, setLocalView] = useState("day");
-  const viewMode = workspaceView || localView;
-  const setViewMode = onWorkspaceView || setLocalView;
+  const [viewMode, setViewMode] = useState("day");
   const days = weekDaysFor(renewalEnabled ? selectedDate : initialDate || todayKey);
   const selectedIndex = days.findIndex((day) => day.id === selectedDate);
   const selectedDay = days[selectedIndex] || days[0];
@@ -3779,7 +3774,11 @@ function Schedule({
           </button>
           <span />
           {renewalEnabled ? (
-            <span className="tf-selected-view">{({day:"일간",week:"주간",month:"월간"})[viewMode]} 보기</span>
+            <div className="tf-segmented" aria-label="스케줄 보기 방식" role="group">
+              {[["day", "일간"], ["week", "주간"], ["month", "월간"]].map(([mode, label]) => (
+                <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}>{label}</button>
+              ))}
+            </div>
           ) : <button className="outline" onClick={nextView}>
             {viewMode === "day"
               ? "주간 보기"
@@ -4722,7 +4721,7 @@ function Leave({ setModal, employees, onSelect, leaveRequests }) {
           요청 검토
         </button>
       </div>
-      <section className="leave-overview" data-workspace-section="overview">
+      <section className="leave-overview">
         <div className="balance card">
           <p>승인된 휴가 사용</p>
           <strong>
@@ -4749,7 +4748,7 @@ function Leave({ setModal, employees, onSelect, leaveRequests }) {
           </button>
         </div>
       </section>
-      <section className="card full-card" data-workspace-section="history">
+      <section className="card full-card">
         <div className="card-title">
           <div>
             <h2>휴가 사용 내역</h2>
@@ -5166,7 +5165,7 @@ function Payroll({
           <span>급여 초안은 검토용이며 세금·공제 확정 전 금액입니다.</span>
         </div>
       </div>
-      <section className="card full-card" data-workspace-section="draft">
+      <section className="card full-card">
         <div className="card-title">
           <div>
             <h2>급여 초안 생성</h2>
@@ -5246,7 +5245,7 @@ function Payroll({
         </div>
       </section>
       {canManage && (
-        <section className="card full-card" data-workspace-section="contracts">
+        <section className="card full-card">
           <div className="card-title">
             <div>
               <h2>급여 계약 이력 추가</h2>
@@ -5379,7 +5378,7 @@ function Payroll({
           )}
         </div>
       )}
-      <section className="card full-card" data-workspace-section="staff">
+      <section className="card full-card">
         <div className="card-title">
           <div>
             <h2>직원별 급여 초안</h2>
@@ -5463,7 +5462,6 @@ function SalesAnalytics({
   organizationId,
   accountId,
   initialFrom,
-  workspaceSection,
   canSync = false,
 }) {
   const [revision, setRevision] = useState(0);
@@ -5503,7 +5501,6 @@ function SalesAnalytics({
         accountId={accountId}
         detailed
         initialFrom={initialFrom}
-        workspaceSection={workspaceSection}
         onSync={canSync ? sync : undefined}
         syncing={busy}
         syncMessage={message}
@@ -5700,28 +5697,20 @@ function ExpenseWorkspace({
   accountId,
   employees,
   navigationContext,
-  workspaceSection,
-  onWorkspaceSection,
   onNavigate,
   canReview = false,
 }) {
   const initialSection = navigationContext?.cardReview ? "cards" : "hub";
-  const [localSection, setLocalSection] = useState(initialSection);
-  const section = workspaceSection?.split(':')[0] || localSection;
-  const hubTab = workspaceSection ? workspaceSection.split(':')[1] || 'overview' : undefined;
+  const [section, setSection] = useState(initialSection);
   const [showReceiptUpload, setShowReceiptUpload] = useState(false);
   const [receiptRevision, setReceiptRevision] = useState(0);
   const [visited, setVisited] = useState(() => new Set([initialSection]));
   const selectSection = (next) => {
-    if (onWorkspaceSection) onWorkspaceSection(next);
-    else setLocalSection(next);
+    setSection(next);
     setVisited((current) => new Set([...current, next]));
   };
   useEffect(() => {
-    if (workspaceSection) setVisited(current => current.has(section) ? current : new Set([...current, section]));
-  }, [workspaceSection, section]);
-  useEffect(() => {
-    if (!onWorkspaceSection && navigationContext?.cardReview) selectSection("cards");
+    if (navigationContext?.cardReview) selectSection("cards");
   }, [navigationContext?.cardReview, navigationContext?.month]);
   const fromException = (item) => {
     if (item.target === "receipts") {
@@ -5772,7 +5761,7 @@ function ExpenseWorkspace({
           }}
         />
       )}
-      {!workspaceSection && <div
+      <div
         className="expense-workspace-tabs"
         role="tablist"
         aria-label="지출·증빙 업무"
@@ -5804,24 +5793,21 @@ function ExpenseWorkspace({
             {label}
           </button>
         ))}
-      </div>}
+      </div>
       {EXPENSE_SECTIONS.map(([id]) => (
         <div
           key={id}
           id={`expense-panel-${id}`}
-          role={workspaceSection ? "region" : "tabpanel"}
-          aria-label={workspaceSection ? EXPENSE_SECTIONS.find(([sectionId]) => sectionId === id)?.[1] : undefined}
-          aria-labelledby={workspaceSection ? undefined : `expense-tab-${id}`}
+          role="tabpanel"
+          aria-labelledby={`expense-tab-${id}`}
           hidden={section !== id}
         >
-          {(section === id || visited.has(id)) && (
+          {visited.has(id) && (
             <>
               {id === "hub" && (
                 <FinanceHub
                   key={organizationId}
                   organizationId={organizationId}
-                  workspaceTab={hubTab}
-                  onWorkspaceTab={onWorkspaceSection ? tab => onWorkspaceSection(tab === 'overview' ? 'hub' : 'hub:' + tab) : undefined}
                   onOpenLedger={() => selectSection("ledger")}
                   onOpenEvidence={() => selectSection("evidence")}
                   onOpenCards={() => selectSection("cards")}
@@ -6971,7 +6957,7 @@ function FeedbackHub({ organizationId }) {
           <span>공식 제휴 API 또는 사업장 리뷰 CSV를 통합 관리합니다.</span>
         </div>
       </div>
-      <section className="card full-card" data-workspace-section="import">
+      <section className="card full-card">
         <div className="card-title">
           <div>
             <h2>리뷰 CSV 가져오기</h2>
@@ -7012,7 +6998,7 @@ function FeedbackHub({ organizationId }) {
         </form>
       </section>
       <section className="schedule-layout">
-        <section className="card full-card" data-workspace-section="issues">
+        <section className="card full-card">
           <div className="card-title">
             <div>
               <h2>이슈 등록</h2>
@@ -7097,7 +7083,7 @@ function FeedbackHub({ organizationId }) {
           )}
         </section>
       </section>
-      <section className="card full-card" data-workspace-section="notes">
+      <section className="card full-card">
         <div className="card-title">
           <div>
             <h2>회의 노트</h2>
@@ -7157,13 +7143,9 @@ function Employees({
   canManage,
   canReorder = false,
   canViewPayroll = false,
-  workspaceSection,
-  onWorkspaceSection,
 }) {
   const [query, setQuery] = useState("");
-  const [localStaffType, setLocalStaffType] = useState("");
-  const staffType = workspaceSection ? (workspaceSection.startsWith("group:") ? workspaceSection.slice(6) : "") : localStaffType;
-  const setStaffType = value => onWorkspaceSection ? onWorkspaceSection(value ? "group:" + value : "all") : setLocalStaffType(value);
+  const [staffType, setStaffType] = useState("");
   const renewalEnabled = process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1";
   const visibleEmployees = employees.filter((employee) =>
     `${employee.name} ${employee.team} ${employee.role}`.includes(query.trim()),
@@ -7223,8 +7205,6 @@ function Employees({
             placeholder="이름, 부서, 직책으로 검색"
           />
         </div>}
-        <BreakdownBars title="근무 유형별 인원" description="현재 검색·필터에 표시된 직원 수입니다." unit="명"
-          items={employeeGroups.map(group => ({ id: group.type, label: group.type, value: group.staff.length }))} />
         {employeeGroups.length ? (
           employeeGroups.map((group) => (
             <section className="staff-type-group" key={group.type}>
@@ -9056,12 +9036,6 @@ function App() {
     return () => document.removeEventListener("input", onMoneyInput, true);
   }, []);
   const [navigationContext, setNavigationContext] = useState({});
-  const [workspaceSections, setWorkspaceSections] = useState({});
-  const [workspaceAnchor, setWorkspaceAnchor] = useState(null);
-  const renewalManagerEnabled = process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1";
-  const changeWorkspaceSection = (page, section) => {
-    setWorkspaceSections(current => current[page] === section ? current : { ...current, [page]: section });
-  };
   const [mode, setMode] = useState("manager");
   const [active, setActive] = useState("dashboard");
   const [visitedPages, setVisitedPages] = useState(() => new Set());
@@ -9581,11 +9555,6 @@ function App() {
     const changed = mode !== "manager" || active !== id;
     if (changed) rememberPageScroll(mode, active);
     setNavigationContext(context);
-    if (renewalManagerEnabled) {
-      if (id === "attendance") changeWorkspaceSection(id, context.issueType || "ledger");
-      if (id === "documents" && context.cardReview) changeWorkspaceSection(id, "cards");
-      if (anchorWorkspacePages.has(id) && changed) changeWorkspaceSection(id, null);
-    }
     const group = managerMenuGroups.find((item) => item.items.includes(id));
     if (group) setManagerGroup(group.id);
     setActive(id);
@@ -9743,7 +9712,6 @@ function App() {
           : authContext.membership?.organization_id}
         renewalEnabled={process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1"}
         ownerEvidence={Boolean(authContext.isOrganizationOwner)}
-        onIssueTypeChange={renewalManagerEnabled ? section => changeWorkspaceSection("attendance", section) : undefined}
         payrollPolicy={organizationSettings}
         employees={employees}
         leaves={leaveRequests}
@@ -9813,8 +9781,6 @@ function App() {
         />
         <Schedule
           initialDate={navigationContext.date}
-          workspaceView={renewalManagerEnabled ? workspaceSections.schedule || "day" : undefined}
-          onWorkspaceView={renewalManagerEnabled ? section => changeWorkspaceSection("schedule", section) : undefined}
           setModal={setModal}
           employees={employees}
           onSelect={openEmployeeDetail}
@@ -9879,7 +9845,6 @@ function App() {
           accountId={authContext.session?.user?.id}
           organizationId={authContext.membership?.organization_id}
           initialFrom={navigationContext.from}
-          workspaceSection={renewalManagerEnabled ? workspaceSections.sales || "daily" : undefined}
           canSync={canSyncSales}
         />
       </>
@@ -9890,8 +9855,6 @@ function App() {
         accountId={authContext.session?.user?.id}
         employees={employees}
         navigationContext={navigationContext}
-        workspaceSection={renewalManagerEnabled ? workspaceSections.documents || "hub" : undefined}
-        onWorkspaceSection={renewalManagerEnabled ? section => changeWorkspaceSection("documents", section) : undefined}
         onNavigate={navigateManager}
         canReview={Boolean(
           authContext.isOrganizationOwner ||
@@ -9906,8 +9869,6 @@ function App() {
     ),
     employees: (
       <Employees
-        workspaceSection={renewalManagerEnabled ? workspaceSections.employees || "all" : undefined}
-        onWorkspaceSection={renewalManagerEnabled ? section => changeWorkspaceSection("employees", section) : undefined}
         employees={employees}
         setModal={setModal}
         onSelect={openEmployeeDetail}
@@ -9920,56 +9881,38 @@ function App() {
     ),
     settings: (
       <>
-        <div data-workspace-section="workspace">
-          <Settings
+        <Settings
           organizationId={authContext.membership?.organization_id}
           organizationName={
             authContext.membership?.timefit_user_organizations?.name
           }
         />
-        </div>
-        <div data-workspace-section="accounts">
-          <ManagementAccountSettings
+        <ManagementAccountSettings
           organizationId={authContext.membership?.organization_id}
           employees={employees}
           isOwner={authContext.isOrganizationOwner}
         />
-        </div>
-        <div data-workspace-section="staff">
-          <StaffCategorySettings
+        <StaffCategorySettings
           organizationId={authContext.membership?.organization_id}
         />
-        </div>
-        <div data-workspace-section="cost">
-          <CostCenterSettings
+        <CostCenterSettings
           organizationId={authContext.membership?.organization_id}
         />
-        </div>
-        <div data-workspace-section="pos">
-          <TossPlaceConnectionSettings
+        <TossPlaceConnectionSettings
           organizationId={authContext.membership?.organization_id}
         />
-        </div>
-        <div data-workspace-section="tablet">
-          <TabletDeviceSettings
+        <TabletDeviceSettings
           organizationId={authContext.membership?.organization_id}
         />
-        </div>
-        <div data-workspace-section="leave">
-          <LeavePolicySettings
+        <LeavePolicySettings
           organizationId={authContext.membership?.organization_id}
         />
-        </div>
-        <div data-workspace-section="holiday">
-          <HolidayWorkCompensationSettings
+        <HolidayWorkCompensationSettings
           organizationId={authContext.membership?.organization_id}
         />
-        </div>
-        <div data-workspace-section="payroll">
-          <AttendancePayrollSettings
+        <AttendancePayrollSettings
           organizationId={authContext.membership?.organization_id}
         />
-        </div>
       </>
     ),
     employeeDetail: (
@@ -10067,42 +10010,6 @@ function App() {
       ),
     }))
     .filter((group) => group.items.length);
-  const workspaceSubsections = getWorkspaceSubsections(permittedNav, {
-    isOwner: Boolean(authContext.isOrganizationOwner),
-    staffGroups: groupStaffByType(employees).map(group => group.type),
-  });
-  const activeSubsection = getWorkspaceSubsection(workspaceSubsections, active, workspaceSections[active]);
-  const selectWorkspaceSubsection = (page, section) => {
-    if (!renewalManagerEnabled || !flattenWorkspaceSubsections(workspaceSubsections[page]).some(([id]) => id === section)) return;
-    if (page === "attendance") {
-      if (section === "ledger") navigateManager(page);
-      else {
-        const today = currentKoreanDateKey();
-        navigateManager(page, { issueType: section, ...payrollAttendanceRange(today.slice(0, 7), today) });
-      }
-      return;
-    }
-    if (active !== page) navigateManager(page);
-    if (page === "documents" && navigationContext.cardReview && section !== "cards") setNavigationContext({});
-    changeWorkspaceSection(page, section);
-    if (anchorWorkspacePages.has(page)) setWorkspaceAnchor({ page, section });
-  };
-  useEffect(() => {
-    if (!renewalManagerEnabled || !workspaceAnchor || mode !== "manager" || active !== workspaceAnchor.page) return;
-    let attempts = 0;
-    const timer = setInterval(() => {
-      const panel = document.querySelector("[data-page-id='manager:" + workspaceAnchor.page + "'][aria-hidden=false]");
-      const target = [...(panel?.querySelectorAll("[data-workspace-section]") || [])].find(node => node.dataset.workspaceSection === workspaceAnchor.section);
-      if (target) {
-        const heading = target.querySelector("h1,h2,h3") || target;
-        heading.tabIndex = -1;
-        heading.focus({ preventScroll: true });
-        target.scrollIntoView({ block: "start", behavior: "instant" });
-        clearInterval(timer);
-      } else if (++attempts > 25) clearInterval(timer);
-    }, 40);
-    return () => clearInterval(timer);
-  }, [mode, active, workspaceAnchor, renewalManagerEnabled]);
   const mobileNav =
     mode === "manager"
       ? [...permittedNav.slice(0, 3), ["more", "더보기", "⋯"]]
@@ -10691,9 +10598,6 @@ function App() {
         items: mode === "manager" ? permittedNav : employeeNav,
         groups: permittedGroups,
         active,
-        subsections: renewalManagerEnabled && mode === "manager" ? workspaceSubsections : {},
-        activeSubsection,
-        onSelectSubsection: selectWorkspaceSubsection,
         onNavigate: mode === "manager" ? navigateManager : navigateEmployee,
         organizationName:
           authContext.membership?.timefit_user_organizations?.name ||
@@ -10708,10 +10612,7 @@ function App() {
               <span>✓</span>
               <b>timefit</b>
             </div>
-            {mode === "manager" && renewalManagerEnabled && (
-              <p className="workspace-view-label">{permittedNav.find(([id]) => id === active)?.[1]}{activeSubsection && ` / ${flattenWorkspaceSubsections(workspaceSubsections[active]).find(([id]) => id === activeSubsection)?.[1] || ""}`}</p>
-            )}
-            {mode === "manager" && !renewalManagerEnabled && (
+            {mode === "manager" && (
               <ManagerGroupTabs
                 groups={permittedGroups}
                 groupId={managerGroup}
