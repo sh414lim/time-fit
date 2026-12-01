@@ -38,3 +38,37 @@ test('attendance source rejects stale or omitted reviews before calculating amou
  await assert.rejects(calculateFromTimeFit(request,{rest}),/STALE_ATTENDANCE_REVIEW/);
  await assert.rejects(calculateFromTimeFit({...request,reviewedAttendance:[]},{rest}),/ATTENDANCE_REVIEW_REQUIRED/);
 });
+
+test('finalized payroll read is owner scoped, default-off, and does not expose backend evidence',async()=>{
+ const {finalizedPayrollHandler}=await import('../server/payroll/finalizedRead.js');
+ const {goldenPayroll}=await import('./fixtures/payroll-v1.js');
+ const query={organizationId:org,runId:doc,staffId:id,actorId:org};
+ const req={method:'GET',query,headers:{authorization:'Bearer test'}};
+ let opt={enabled:()=>false,configured:()=>true,auth:()=>{throw Error('must not authenticate');}};
+ let out=res();await finalizedPayrollHandler(opt)(req,out);assert.equal(out.code,404);
+ let failure, wrongScope=false;
+ opt={...opt,enabled:()=>true,auth,rest:async(path,options)=>{
+   assert.equal(path,'rpc/timefit_payroll_v1_document_source');
+   assert.deepEqual(JSON.parse(options.body),{p_org:org,p_run:doc,p_actor:id,p_staff:id});
+   if(failure)throw Object.assign(Error('private internal error'),{detail:failure});
+   const run=goldenPayroll();
+   const [first]=run.employees;
+   return {...run,id:wrongScope?org:doc,organizationId:org,employees:[
+     {...first,organizationId:org,employee:{...first.employee,id,organizationId:org}}
+   ]};
+ }};
+ const handler=finalizedPayrollHandler(opt);
+ out=res();await handler({...req,headers:{}},out);assert.equal(out.code,401);
+ out=res();await handler({...req,query:{...query,staffId:[id,id]}},out);assert.equal(out.code,400);
+ out=res();await handler({...req,method:'POST'},out);assert.equal(out.code,405);
+ for(const [code,status] of [['FORBIDDEN',403],['DOCUMENT_SOURCE_NOT_FOUND',404]]){
+   failure=code;
+   out=res();await handler(req,out);assert.equal(out.code,status);assert.deepEqual(out.body,{ok:false,error:code});
+ }
+ failure=null;
+ out=res();await handler(req,out);
+ assert.equal(out.code,200);assert.equal(out.headers['Cache-Control'],'private, no-store');
+ assert.equal(out.body.data.employees[0].net,2283000);
+ wrongScope=true;
+ out=res();await handler(req,out);assert.equal(out.code,502);
+});

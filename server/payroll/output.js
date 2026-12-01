@@ -14,8 +14,10 @@ export function loadDocumentSource({organizationId,runId,actorId,staffId=null},{
 export async function issuePersonalPayslip({organizationId,runId,actorId,staffId,verifiedPaidOn,templateVersion},{rest=financeRest,render}={}) {
   ensure(staffId&&hasText(templateVersion)&&templateVersion.length<=40,'INVALID_DOCUMENT');
   const input=await loadDocumentSource({organizationId,runId,actorId,staffId},{rest});
+  const confirmed=input.employees.find(employee=>employee.employee?.id===staffId)?.actualPayDate;
+  ensure(confirmed==null||confirmed===verifiedPaidOn,'PAYMENT_DATE_CONFLICT');
   const documentId=randomUUID();
-  const data=await payrollPdf({...input,actualPayDate:verifiedPaidOn},staffId,{documentId,render});
+  const data=await payrollPdf({...input,employees:input.employees.map(s=>s.employee.id===staffId?{...s,actualPayDate:verifiedPaidOn}:s)},staffId,{documentId,render});
   ensure(data.bytes.length<=3145728,'DOCUMENT_FAILED');
   const hash=createHash('sha256').update(data.bytes).digest('hex');
   return call(rest,'issue_payslip',{p_org:organizationId,p_run:runId,p_staff:staffId,p_actor:actorId,

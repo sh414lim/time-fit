@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import {payrollWorkbook} from '../server/payroll/xlsx.js';
 import {payslipTemplate} from '../server/payroll/payslip.js';
+import {finalizedPayrollView} from '../server/payroll/finalizedRead.js';
 import {goldenPayroll} from './fixtures/payroll-v1.js';
 test('60 attendance records, both payslips and all six XLSX sheets agree',async()=>{
   const run=goldenPayroll(), book=new ExcelJS.Workbook();
@@ -36,8 +37,10 @@ test('unsafe text never acts as formula/markup and official documents require a 
 
 test('finalized Excel and payslip print template agree on a variable line and actual payment date',async()=>{
   const run=goldenPayroll();
-  run.actualPayDate='2026-12-11'; // Unlike the scheduled date, tests both output paths' field choice.
   const s=run.employees[0];
+  s.actualPayDate='2026-12-11';
+  run.employees[1].actualPayDate=null;
+  run.employees[2].actualPayDate='2026-12-12';
   const book=new ExcelJS.Workbook();
   await book.xlsx.load((await payrollWorkbook(run)).bytes);
   const lines=book.getWorksheet('수당산출');
@@ -45,8 +48,11 @@ test('finalized Excel and payslip print template agree on a variable line and ac
   const values=[3,4,5,6,7,8].map(n=>ot.getCell(n).value);
   assert.deepEqual(values,['연장근로수당',480,'12500','1.5',150000,'480분 ÷ 60 × 12500원 × 1.5']);
   const register=book.getWorksheet('급여대장');
-  assert.equal(register.getCell('G3').value,'지급일');
+  assert.equal(register.getCell('G3').value,'실제 지급일');
   assert.equal(register.getCell('G4').value.toISOString().slice(0,10),'2026-12-11');
+  assert.equal(register.getCell('G5').value,null);
+  assert.equal(register.getCell('G6').value.toISOString().slice(0,10),'2026-12-12');
+  assert.equal(register.getCell('H5').value.toISOString().slice(0,10),'2026-12-10');
   const deduction=book.getWorksheet('공제상세');
   assert.deepEqual([1,3,4].map(n=>deduction.getRow(4).getCell(n).value),['TF-001','확인 공제',267000]);
   const {html}=payslipTemplate(run,s.employee.id,{documentId:'FIXTURE-1'});
@@ -54,4 +60,16 @@ test('finalized Excel and payslip print template agree on a variable line and ac
   assert.match(html,/<tr><td>연장근로수당<\/td><td>480분 ÷ 60 × 12500원 × 1\.5<\/td><td>150,000원<\/td><\/tr>/);
   assert.match(html,/<tr><td>확인 공제<\/td><td>267,000원<\/td><\/tr>/);
   assert.match(html,/문서 ID: FIXTURE-1 \/ v1/);
+  const view=finalizedPayrollView(run);
+  const v=view.employees[0];
+  const line=v.earnings.find(e=>e.code==='OT');
+  assert.deepEqual([line.label,line.quantityMinutes,line.rate,line.multiplier,line.amount,line.formulaText],values);
+  assert.deepEqual(view.employees.map(e=>e.actualPayDate),['2026-12-11',null,'2026-12-12']);
+  assert.deepEqual(v.deductions,[{code:'D1',label:'확인 공제',amount:267000}]);
+  assert.equal(v.net,2283000);
+  assert.equal(v.staffId,s.employee.id);
+  assert.equal(view.revision,1);
+  for(const excluded of ['legalBasis','sourceRef','verifiedBy','birthDate','classificationEvidence','fixture-review'])
+    assert.ok(!JSON.stringify(view).includes(excluded));
+  assert.throws(()=>payslipTemplate(run,run.employees[1].employee.id,{documentId:'NOT-PAID'}),/ACTUAL_PAY_DATE_REQUIRED/);
 });

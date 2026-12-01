@@ -34,11 +34,14 @@ begin
  a=public.timefit_payroll_v1_transition(org,r,_owner,k2,1,'FINALIZE');
  if a->>'state'<>'FINALIZED' then raise exception 'NOT FINALIZED';end if;
  begin update timefit_payroll_v1.snapshots set gross=0 where run_id=r; raise exception 'UNEXPECTED'; exception when raise_exception then if sqlerrm <> 'RUN_LOCKED' then raise;end if;end;
+ if (public.timefit_payroll_v1_document_source(org,r,_owner,staff)->'employees'->0->'actualPayDate') is distinct from 'null'::jsonb then raise exception 'SCHEDULED REPORTED AS ACTUAL';end if;
  a=public.timefit_payroll_v1_transition(org,r,_owner,k3,2,'REVISE',null,'fixture correction');
  if a->>'revisionRunId' is null or (select status from timefit_payroll_v1.runs where id=r)<>'FINALIZED' then raise exception 'REVISION MUTATED OLD RUN';end if;
  hash=encode(sha256(f),'hex');
  if public.timefit_payroll_v1_issue_payslip(org,r,staff,_owner,doc,'v1','2026-12-10',encode(f,'base64'),hash)<>doc then raise exception 'NOT ISSUED';end if;
  if public.timefit_payroll_v1_issue_payslip(org,r,staff,_owner,'70000000-0000-0000-0000-000000000002','v1','2026-12-10',encode(f,'base64'),hash)<>doc then raise exception 'DUPLICATE ISSUE';end if;
+ if (public.timefit_payroll_v1_document_source(org,r,_owner,staff)->'employees'->0->>'actualPayDate') is distinct from '2026-12-10' then raise exception 'ACTUAL PAY DATE MISSING';end if;
+ begin perform public.timefit_payroll_v1_issue_payslip(org,r,staff,_owner,'70000000-0000-0000-0000-000000000003','v2','2026-12-11',encode(f,'base64'),hash);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'PAYMENT_DATE_CONFLICT' then raise;end if;end;
  if jsonb_array_length(public.timefit_payroll_v1_own_payslips(stranger))<>0 then raise exception 'UNAUTHORIZED LIST';end if;
  begin perform public.timefit_payroll_v1_own_payslips(stranger,doc);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'DOCUMENT_NOT_FOUND' then raise;end if;end;
  if (public.timefit_payroll_v1_own_payslips(worker,doc)->>'sha256') is distinct from hash then raise exception 'BINARY MISMATCH';end if;

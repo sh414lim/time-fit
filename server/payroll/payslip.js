@@ -1,5 +1,5 @@
-import { documentData, filePart, wageLabel } from './documents.js';
-import { day, ensure, hasText } from './domain.js';
+import { documentData, filePart, wageLabel, paymentDate } from './documents.js';
+import { ensure, hasText } from './domain.js';
 const escape = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const amount = x => new Intl.NumberFormat('ko-KR').format(x)+'원';
 const minutes = x => `${Math.floor(x/60)}시간 ${x%60}분`;
@@ -10,15 +10,13 @@ export function payslipTemplate(run,staffId,{preview=false,documentId}={}) {
   const s=r.employees.find(v=>v.employee.id===staffId);
   ensure(s,'STAFF_NOT_FOUND');
   ensure(preview||hasText(documentId),'DOCUMENT_ID_REQUIRED');
-  if(!preview) {
-    ensure(r.actualPayDate,'ACTUAL_PAY_DATE_REQUIRED');
-    ensure(day(r.actualPayDate)>=r.periodEnd,'INVALID_PAY_DATE');
-  }
+  const paidOn=preview?null:paymentDate(r,s);
+  if(!preview) ensure(paidOn,'ACTUAL_PAY_DATE_REQUIRED');
   const a=s.attendance;
   const weeklyIncluded=s.wageType==='MONTHLY'&&s.weeklyIncluded===true;
   const meta=[['근로자 성명',s.employee.name],['근로자 식별',s.employee.employeeNo||s.employee.birthDate],
     ['소속 / 급여형태',[s.employee.department,wageLabel(s.wageType)].filter(Boolean).join(' / ')],
-    ['사업장',r.siteName],['귀속기간',r.periodStart+' ~ '+r.periodEnd], [preview?'지급 예정일':'지급일',preview?r.scheduledPayDate:r.actualPayDate]];
+    ['사업장',r.siteName],['귀속기간',r.periodStart+' ~ '+r.periodEnd], [preview?'지급 예정일':'지급일',preview?r.scheduledPayDate:paidOn]];
   const html=`<!doctype html><html lang="ko"><meta charset="utf-8"><title>TimeFit 임금명세서</title>
 <style>
 @page { size:A4; margin:15mm; @bottom-right { content:counter(page) " / " counter(pages); color:#64748b; font-size:9pt; } }

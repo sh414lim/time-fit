@@ -1,4 +1,4 @@
-import { documentData, wageLabel, filePart } from './documents.js';
+import { documentData, wageLabel, filePart, paymentDate } from './documents.js';
 import { sum } from './domain.js';
 
 const money='#,##0"원";[Red]-#,##0"원"';
@@ -28,10 +28,10 @@ export async function payrollWorkbook(run,{preview=false}={}) {
   const totals=list.map(s=>[ref(s),s.employee.name,wageLabel(s.wageType),s.attendance.actualMinutes,s.gross,s.deduction,s.net]);
   const summary=sheet('급여요약',['사원 식별','성명','급여형태','실근무(분)','지급합계','공제합계','실지급액'],totals,{amounts:[5,6,7]});
   summary.addRow(['정산 총계',list.length,null,sum(list.map(s=>s.attendance.actualMinutes)),sum(list.map(s=>s.gross)),sum(list.map(s=>s.deduction)),sum(list.map(s=>s.net))]).font={bold:true};
-  sheet('급여대장',['사원 식별','성명','입사일','업무','소속','급여형태',r.actualPayDate?'지급일':'지급 예정일','근무일수','실근무(분)','정산(분)','기본(분)','연장(분)','야간(분)','휴일(분)','주휴(분)','지급합계','공제합계','실지급액'],
-    list.map(s=>[ref(s),s.employee.name,toDate(s.employee.hireDate),s.employee.job,s.employee.department,wageLabel(s.wageType),toDate(r.actualPayDate||r.scheduledPayDate),
+  sheet('급여대장',['사원 식별','성명','입사일','업무','소속','급여형태','실제 지급일','지급 예정일','근무일수','실근무(분)','정산(분)','기본(분)','연장(분)','야간(분)','휴일(분)','주휴(분)','지급합계','공제합계','실지급액'],
+    list.map(s=>[ref(s),s.employee.name,toDate(s.employee.hireDate),s.employee.job,s.employee.department,wageLabel(s.wageType),toDate(paymentDate(r,s)),toDate(r.scheduledPayDate),
       s.attendance.workDays,s.attendance.actualMinutes,s.attendance.payableMinutes,s.attendance.regularMinutes,s.attendance.overtimeMinutes,
-      s.attendance.nightMinutes,s.attendance.holidayMinutes,s.attendance.weeklyPaidMinutes,s.gross,s.deduction,s.net]),{amounts:[16,17,18],dates:[3,7]});
+      s.attendance.nightMinutes,s.attendance.holidayMinutes,s.attendance.weeklyPaidMinutes,s.gross,s.deduction,s.net]),{amounts:[17,18,19],dates:[3,7,8]});
   sheet('근태상세',['사원 식별','원본 ID','일자','스케줄 ID','실제 시작','실제 종료','무급휴게(분)','실근무(분)','정산(분)','기본(분)','연장(분)','야간(분)','휴일(분)','근거'],
     list.flatMap(s=>s.attendance.lines.map(a=>[ref(s),a.attendanceId,toDate(a.workDate),a.scheduleId,a.from,a.to,a.unpaidMinutes,a.actualMinutes,a.payableMinutes,a.regularMinutes,a.overtimeMinutes,a.nightMinutes,a.holidayMinutes,a.classificationEvidence])),{dates:[3]});
   sheet('수당산출',['사원 식별','코드','항목','시간(분)','단가','배율','금액','산식','근거 ID'],list.flatMap(s=>s.earnings.map(e=>[ref(s),e.code,e.label,e.quantityMinutes??null,e.rate??null,e.multiplier??null,e.amount,e.formulaText,e.sourceRefs?.join(', ')])),{amounts:[7]});

@@ -19,3 +19,11 @@ export function documentData(run,{preview=false}={}) {
 }
 export const wageLabel = type => type==='HOURLY'?'시급제':'월급제';
 export const filePart = value => String(value||'').replace(/[^0-9A-Za-z가-힣_-]/g,'_').slice(0,60) || 'TimeFit';
+
+// SQL sources explicitly provide null until trusted payment evidence is recorded.
+export function paymentDate(run,employee) {
+  const value=Object.hasOwn(employee,'actualPayDate')?employee.actualPayDate:run.actualPayDate;
+  if(value==null) return null;
+  ensure(day(value)>=run.periodEnd,'INVALID_PAY_DATE');
+  return value;
+}
