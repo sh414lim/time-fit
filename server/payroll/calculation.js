@@ -105,6 +105,6 @@ export function calculateEmployee({organizationId,employee,attendance,contracts,
   return {organizationId,employee:identity,wageType,currency:'KRW',periodStart,periodEnd,
     attendance:{...attendance,weeklyPaidMinutes:sum(weekly.lines.map(w=>w.minutes))},
     earnings,deductions:verifiedDeductions,gross,deduction,net:gross-deduction,
-    reviewEvidence:review.evidenceRef,weeklyEvidence:weekly.evidenceRef,
+    weeklyIncluded: first.weeklyIncluded===true, reviewEvidence:review.evidenceRef,weeklyEvidence:weekly.evidenceRef,
     versions:{contracts:contracts.map(v=>v.id),policies:policies.map(v=>v.id)}};
 }

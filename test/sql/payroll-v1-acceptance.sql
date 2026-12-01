@@ -1,0 +1,45 @@
+\set ON_ERROR_STOP on
+begin;
+insert into auth.users select ('10000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid from generate_series(1,4) i;
+insert into public.timefit_user_organizations values
+ ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001'),
+ ('20000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000004');
+insert into public.timefit_user_staff values
+ ('30000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002'),
+ ('30000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000003');
+insert into public.timefit_user_memberships select organization_id,user_id from public.timefit_user_staff;
+insert into timefit_payroll_v1.runs(id,organization_id,period_start,period_end,scheduled_pay_date,revision,status,created_by)
+ values('50000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','2026-11-01','2026-11-30','2026-12-10',1,'CALCULATED','10000000-0000-0000-0000-000000000001');
+insert into timefit_payroll_v1.snapshots(run_id,staff_id,gross,deduction,payload)
+ values('50000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002',2550000,267000,'{}');
+do $$
+declare org uuid='20000000-0000-0000-0000-000000000001'; r uuid='50000000-0000-0000-0000-000000000001';
+ _owner uuid='10000000-0000-0000-0000-000000000001'; worker uuid='10000000-0000-0000-0000-000000000002';
+ stranger uuid='10000000-0000-0000-0000-000000000003'; staff uuid='30000000-0000-0000-0000-000000000002';
+ k1 uuid='60000000-0000-0000-0000-000000000001';k2 uuid='60000000-0000-0000-0000-000000000002';
+ k3 uuid='60000000-0000-0000-0000-000000000003'; doc uuid='70000000-0000-0000-0000-000000000001';
+ a jsonb;b jsonb; f bytea=convert_to('%PDF-'||repeat('X',100),'UTF8'); hash text;
+begin
+ if has_function_privilege('authenticated','public.timefit_payroll_v1_transition(uuid,uuid,uuid,uuid,integer,text,uuid,text)','EXECUTE') then raise exception 'PUBLIC EXECUTE';end if;
+ if has_schema_privilege('anon','timefit_payroll_v1','USAGE') then raise exception 'PUBLIC SCHEMA';end if;
+ begin perform public.timefit_payroll_v1_transition(org,r,stranger,k2,0,'FINALIZE'); raise exception 'UNEXPECTED'; exception when raise_exception then if sqlerrm <> 'FORBIDDEN' then raise;end if;end;
+ begin perform public.timefit_payroll_v1_transition(org,r,_owner,k2,0,'FINALIZE'); raise exception 'UNEXPECTED'; exception when raise_exception then if sqlerrm <> 'REVIEW_REQUIRED' then raise;end if;end;
+ a=public.timefit_payroll_v1_transition(org,r,_owner,k1,0,'REVIEW',staff);
+ b=public.timefit_payroll_v1_transition(org,r,_owner,k1,0,'REVIEW',staff);
+ if a is distinct from b or a->>'lockVersion'<>'1' then raise exception 'INVALID IDEMPOTENCY';end if;
+ begin perform public.timefit_payroll_v1_transition(org,r,_owner,k2,0,'FINALIZE'); raise exception 'UNEXPECTED'; exception when raise_exception then if sqlerrm <> 'VERSION_CONFLICT' then raise;end if;end;
+ a=public.timefit_payroll_v1_transition(org,r,_owner,k2,1,'FINALIZE');
+ if a->>'state'<>'FINALIZED' then raise exception 'NOT FINALIZED';end if;
+ begin update timefit_payroll_v1.snapshots set gross=0 where run_id=r; raise exception 'UNEXPECTED'; exception when raise_exception then if sqlerrm <> 'RUN_LOCKED' then raise;end if;end;
+ a=public.timefit_payroll_v1_transition(org,r,_owner,k3,2,'REVISE',null,'fixture correction');
+ if a->>'revisionRunId' is null or (select status from timefit_payroll_v1.runs where id=r)<>'FINALIZED' then raise exception 'REVISION MUTATED OLD RUN';end if;
+ hash=encode(sha256(f),'hex');
+ if public.timefit_payroll_v1_issue_payslip(org,r,staff,_owner,doc,'v1','2026-12-10',encode(f,'base64'),hash)<>doc then raise exception 'NOT ISSUED';end if;
+ if public.timefit_payroll_v1_issue_payslip(org,r,staff,_owner,'70000000-0000-0000-0000-000000000002','v1','2026-12-10',encode(f,'base64'),hash)<>doc then raise exception 'DUPLICATE ISSUE';end if;
+ if jsonb_array_length(public.timefit_payroll_v1_own_payslips(stranger))<>0 then raise exception 'UNAUTHORIZED LIST';end if;
+ begin perform public.timefit_payroll_v1_own_payslips(stranger,doc);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'DOCUMENT_NOT_FOUND' then raise;end if;end;
+ if (public.timefit_payroll_v1_own_payslips(worker,doc)->>'sha256') is distinct from hash then raise exception 'BINARY MISMATCH';end if;
+ if (select count(*) from timefit_payroll_v1.delivery_events where document_id=doc)<>2 then raise exception 'BAD EVENT COUNT';end if;
+ if (select net from timefit_payroll_v1.snapshots where run_id=r)<>2283000 then raise exception 'BAD NET';end if;
+end $$;
+rollback;
