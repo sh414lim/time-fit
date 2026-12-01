@@ -8,7 +8,7 @@ import { scheduledPayroll } from './payrollComparison';
 import { attendanceMinutes, clockMinutes, attendanceMinuteOnWorkDate, payableAttendanceMinutes } from './payrollAttendance';
 import { openAttendanceComparisonPrintView } from './attendanceComparisonPdf';
 import { buildAttendanceComparisonRows } from './attendanceComparison';
-import { employeeScheduleRows, employeeScheduleEdit, employeeScheduleTimeError } from './employeeSchedule';
+import { employeeScheduleRows as employeeDetailScheduleRows, employeeScheduleEdit, employeeScheduleTimeError } from './employeeSchedule';
 import { usesFixedButterVillaBreak } from './payrollBreakPolicy';
 import { openSchedulePrintView } from './schedulePdf';
 import { OperationsHome, WeeklyFeedback, AttendanceIssueList, AttendanceCorrection, CardReviewList } from './features/operations/OperationsFeedback';
@@ -7419,7 +7419,7 @@ function EmployeeDetail({
       }, attendanceMonth)}>출퇴근 정정</button>;
   };
   const weekDays = weekDaysFor(currentDateKey);
-  const scheduleRowsFor = (date) => employeeScheduleRows(schedules[date], profile.id);
+  const scheduleRowsFor = (date) => employeeDetailScheduleRows(schedules[date], profile.id);
   const editScheduleButton = (shift, date, showTime = false) => {
     const target = canManageSchedule && employeeScheduleEdit(shift, profile.id, date);
     return target && onEditSchedule ? (
