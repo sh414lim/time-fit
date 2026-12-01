@@ -20,6 +20,7 @@ import '../src/manager-sidebar.css';
 import '../src/expense-workspace.css';
 import '../src/layout/workspace.css';
 import '../src/layout/renewal-pages.css';
+import '../src/layout/place.css';
 export default function TimeFitApp({ Component, pageProps }) {
   return <Component {...pageProps} />;
 }

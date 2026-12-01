@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import BreakdownBars from './layout/BreakdownBars';
+import { AttendanceLedger } from './features/attendance/AttendanceLedger';
 import { WorkspaceShell } from './layout/WorkspaceShell';
 import { anchorWorkspacePages, flattenWorkspaceSubsections, getWorkspaceSubsections, getWorkspaceSubsection } from './layout/navigationModel';
 import QRCode from 'qrcode';
@@ -12,7 +13,7 @@ import { buildAttendanceComparisonRows } from './attendanceComparison';
 import { usesFixedButterVillaBreak } from './payrollBreakPolicy';
 import { openSchedulePrintView } from './schedulePdf';
 import { OperationsHome, WeeklyFeedback, AttendanceIssueList, CardReviewList } from './features/operations/OperationsFeedback';
-import { attendanceIssues, payrollAttendanceRange, staffTodayStatus } from '../shared/operations.js';
+import { attendanceIssues, homeAttendanceReviewRange, payrollAttendanceRange, staffTodayStatus } from '../shared/operations.js';
 import { invalidateViewCache, readViewCache, writeViewCache } from './lib/viewCache';
 import { groupStaffByType } from './lib/staffGrouping';
 import { hasCurrentManagementPermission, managementActionErrorMessage, MANAGEMENT_ACCESS_CHANGED_MESSAGE } from './lib/managementAccess';
@@ -2937,18 +2938,29 @@ function Dashboard({
   dataError,
 }) {
   const renewalEnabled = process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1";
+  const liveDate = useCurrentKoreanDateKey();
+  const dashboardDate = renewalEnabled ? liveDate : todayKey;
+  const dashboardDateLabel = renewalEnabled ? formatKoreanDate(dashboardDate) : today;
+  const dashboardEmployees = renewalEnabled && dashboardDate !== todayKey ? employees.map(employee => {
+    const record = employee.attendanceHistory?.find(row => row.work_date === dashboardDate);
+    return {
+      ...employee,
+      state: staffTodayStatus(record, employee.scheduleHistory, employee.id, dashboardDate),
+      time: record?.checked_in_at ? formatAttendanceTime(record.checked_in_at) : "-",
+    };
+  }) : employees;
   const OverviewRoot = renewalEnabled ? "div" : React.Fragment;
   const CommandTitle = renewalEnabled ? "h2" : "h1";
-  const todayScheduled = (schedules[todayKey] || []).filter(
+  const todayScheduled = (schedules[dashboardDate] || []).filter(
     ([, time, , , , , , , approval]) =>
       time !== "휴무" && time !== "연차" && approval === "approved",
   );
-  const todayScheduledStaff = employees.filter((employee) =>
+  const todayScheduledStaff = dashboardEmployees.filter((employee) =>
     todayScheduled.some(([name, , , , staffId]) =>
       staffId ? staffId === employee.id : name === employee.name,
     ),
   );
-  const weekDays = weekDaysFor(todayKey);
+  const weekDays = weekDaysFor(dashboardDate);
   const weeklySummary = weekDays.map((day) => {
     const shifts = schedules[day.id] || [];
     const workingCount = shifts.filter(
@@ -2974,17 +2986,29 @@ function Dashboard({
       .filter(Boolean);
     return { ...day, workingCount, leaveCount, scheduledStaff, shifts };
   });
-  const checkedInCount = employees.filter((item) => item.time !== "-").length;
-  const workingCount = employees.filter(
+  const checkedInCount = dashboardEmployees.filter((item) => item.time !== "-").length;
+  const workingCount = dashboardEmployees.filter(
     (item) => item.state === "근무 중",
   ).length;
-  const lateCount = employees.filter((item) => item.state === "지각").length;
+  const lateCount = dashboardEmployees.filter((item) => item.state === "지각").length;
   const todayMissingCount = todayScheduledStaff.filter(
     (item) => item.time === "-",
   ).length;
   const operationNeedsAttention = Boolean(
     dataError || lateCount || todayMissingCount,
   );
+  const operations = <OperationsHome
+        renewalEnabled={renewalEnabled}
+        dataError={dataError}
+        employees={employees}
+        leaves={leaveRequests}
+        organizationId={organizationId}
+        accountId={accountId}
+        isOwner={isOwner}
+        canAttendance={canAttendance}
+        canLeave={canLeave}
+        onNavigate={onNavigate}
+      />;
   return (
     <OverviewRoot {...(renewalEnabled ? { className: "tf-overview" } : {})}>
       {renewalEnabled && (
@@ -2994,12 +3018,13 @@ function Dashboard({
           <p>오늘 처리할 일, 출퇴근, 스케줄과 매출 흐름을 확인하세요.</p>
         </div>
       )}
+      {renewalEnabled && operations}
       <section
         className={`dashboard-command ${operationNeedsAttention ? "needs-attention" : "stable"}`}
         aria-labelledby="dashboard-command-title"
       >
         <div className="dashboard-command-copy">
-          <p className="date-label">{today} · 오늘 운영</p>
+          <p className="date-label">{dashboardDateLabel} · 오늘 운영</p>
           <CommandTitle id="dashboard-command-title">
             {dataError
               ? "일부 데이터를 다시 확인해 주세요"
@@ -3046,18 +3071,7 @@ function Dashboard({
           </>}
         </div>
       </section>
-      <OperationsHome
-        renewalEnabled={renewalEnabled}
-        dataError={dataError}
-        employees={employees}
-        leaves={leaveRequests}
-        organizationId={organizationId}
-        accountId={accountId}
-        isOwner={isOwner}
-        canAttendance={canAttendance}
-        canLeave={canLeave}
-        onNavigate={onNavigate}
-      />
+      {!renewalEnabled && operations}
       <div className="dashboard-field-grid">
         {canAttendance && (
           <div className="ops-daily-attendance">
@@ -3067,10 +3081,10 @@ function Dashboard({
                   <h2>오늘 출퇴근</h2>
                   <p>
                     출근 기록{" "}
-                    {employees.filter((item) => item.time !== "-").length}명 ·
+                    {dashboardEmployees.filter((item) => item.time !== "-").length}명 ·
                     근무 중{" "}
                     {
-                      employees.filter((item) => item.state === "근무 중")
+                      dashboardEmployees.filter((item) => item.state === "근무 중")
                         .length
                     }
                     명
@@ -3140,7 +3154,7 @@ function Dashboard({
             <div className="week">
               {weeklySummary.map((day) => (
                 <div
-                  className={day.id === todayKey ? "selected-day" : ""}
+                  className={day.id === dashboardDate ? "selected-day" : ""}
                   key={day.id}
                 >
                   <b>
@@ -3187,7 +3201,7 @@ function AttendanceQrDisplay({ organizationId, organizationName, onClose }) {
   return <section className="attendance-qr-panel attendance-qr-print" aria-live="polite"><header><div><span>ATT-02 · 고정 업장 QR</span><h2>{organizationName||'현재 업장'} 출퇴근 QR</h2></div><button className="qr-screen-only" type="button" onClick={onClose} aria-label="QR 표시 닫기">×</button></header>{payload?<div className="attendance-qr-body"><div className="attendance-qr-image">{image?<img src={image} alt={`${organizationName||'현재 업장'} 출퇴근 QR`}/>:<span className="attendance-qr-loading">QR 생성 중…</span>}</div><div className="attendance-qr-copy"><strong>인쇄하거나 매장 태블릿에 표시하세요</strong><p>업장에 한 번 발급된 QR을 계속 사용합니다. 자동 갱신되거나 재발급되지 않으며, 로그인한 직원의 업장 소속은 스캔할 때마다 서버에서 확인됩니다.</p><code>영구 고정 QR · 최초 발급 {new Date(payload.createdAt).toLocaleDateString('ko-KR')}</code><div className="attendance-qr-actions qr-screen-only"><button className="outline" type="button" onClick={()=>window.print()}>인쇄하기</button><button className="outline" type="button" onClick={download}>PNG 저장</button></div></div></div>:<p className="attendance-qr-loading">업장 고정 QR을 준비하고 있어요.</p>}{error&&<p className="attendance-qr-error" role="alert">{error}</p>}<p className="qr-print-caption">직원은 TimeFit 앱에 로그인한 뒤 QR 메뉴에서 스캔해 주세요.</p></section>;
 }
 
-function Attendance({ employees, checkedIn, setCheckedIn, onSelect, canRecordOwnAttendance = false, organizationId, organizationName, canManageQr = true }) {
+function Attendance({ employees, checkedIn, setCheckedIn, onSelect, canRecordOwnAttendance = false, organizationId, organizationName, canManageQr = true, renewalEnabled = false, dataError, onOpenIssues }) {
   const currentDateKey = useCurrentKoreanDateKey();
   const attendanceOrganizationId = organizationId || employees[0]?.organizationId;
   const [selectedDate, setSelectedDate] = useState(currentDateKey);
@@ -3219,25 +3233,36 @@ function Attendance({ employees, checkedIn, setCheckedIn, onSelect, canRecordOwn
       worked: attendance?.checked_out_at ? formatHours(attendanceMinutes(attendance)) : attendance?.checked_in_at ? '근무 중' : '-',
     };
   }), [employees, selectedDate, currentDateKey]);
+  const ledgerRows = useMemo(() => {
+    if (!renewalEnabled) return rows;
+    const missing = new Set(attendanceIssues(employees, { from:selectedDate, to:selectedDate })
+      .filter(issue => issue.types.includes("checkout")).map(issue => issue.employee.id));
+    return missing.size ? rows.map(row => missing.has(row.employee.id) ? { ...row, status:"퇴근 누락", worked:"—" } : row) : rows;
+  }, [employees, renewalEnabled, rows, selectedDate]);
   const filteredRows = rows.filter(row => filter === '전체' || row.status === filter);
   const count = status => rows.filter(row => row.status === status).length;
   const statusType = status => status === '근무 중' || status === '퇴근 완료' ? 'green' : status === '지각' ? 'orange' : 'gray';
 
-  return <>
+  const dateControls = <div className="attendance-date-tools"><button type="button" aria-label="이전 날짜" onClick={() => moveDate(-1)}>‹</button><label><span>조회 날짜</span><input type="date" value={selectedDate} onChange={event => setSelectedDate(event.target.value || currentDateKey)}/></label><button type="button" aria-label="다음 날짜" onClick={() => moveDate(1)}>›</button><button type="button" className="attendance-today" disabled={selectedDate === currentDateKey} onClick={() => setSelectedDate(currentDateKey)}>오늘</button></div>;
+  const Layout = renewalEnabled ? "div" : React.Fragment;
+  return <Layout {...(renewalEnabled ? { className:"tf-place-attendance" } : {})}>
     <div className="page-title attendance-page-title"><div><p>{formatKoreanDate(selectedDate)} 기준</p><h1>출퇴근 관리</h1><span>스케줄과 실제 출퇴근 기록을 날짜별로 비교합니다.</span></div>{canManageQr&&attendanceOrganizationId?<button className="checkin attendance-qr-open" onClick={()=>setShowQr(value=>!value)}>{showQr?'QR 표시 닫기':'▣ 업장 QR 표시'}</button>:canRecordOwnAttendance&&<button className={checkedIn ? 'checkin complete' : 'checkin'} onClick={() => setCheckedIn(!checkedIn)}>{checkedIn ? '✓ 출근 완료 · 퇴근하기' : '◷ 내 출근 기록하기'}</button>}</div>
     {showQr&&attendanceOrganizationId&&<AttendanceQrDisplay organizationId={attendanceOrganizationId} organizationName={organizationName} onClose={()=>setShowQr(false)}/>}
-    <section className="attendance-kpis" aria-label="선택 날짜 출퇴근 요약">
+    {!(renewalEnabled && dataError) && <section className="attendance-kpis" aria-label="선택 날짜 출퇴근 요약">
       <article><span>출근 기록</span><strong>{rows.filter(row => row.attendance?.checked_in_at).length}<small>명</small></strong></article>
       <article><span>퇴근 완료</span><strong>{count('퇴근 완료') + rows.filter(row => row.status === '지각' && row.attendance?.checked_out_at).length}<small>명</small></strong></article>
       <article className="late"><span>지각</span><strong>{count('지각')}<small>명</small></strong></article>
       <article className="missing"><span>미출근</span><strong>{count('미출근')}<small>명</small></strong></article>
-    </section>
-    <section className="card full-card attendance-management-card">
-      <div className="attendance-date-tools"><button type="button" aria-label="이전 날짜" onClick={() => moveDate(-1)}>‹</button><label><span>조회 날짜</span><input type="date" value={selectedDate} onChange={event => setSelectedDate(event.target.value || currentDateKey)}/></label><button type="button" aria-label="다음 날짜" onClick={() => moveDate(1)}>›</button><button type="button" className="attendance-today" disabled={selectedDate === currentDateKey} onClick={() => setSelectedDate(currentDateKey)}>오늘</button></div>
+    </section>}
+    {renewalEnabled ? <>
+      <AttendanceLedger rows={ledgerRows} date={selectedDate} dateControls={dateControls} status={filter} setStatus={setFilter} statuses={['전체','근무 중','퇴근 완료','지각','미출근','예정','휴무','일정 없음','퇴근 누락']} onOpenEmployee={onSelect} formatTime={formatAttendanceTime} dataError={dataError} />
+      {!dataError && onOpenIssues && <button type="button" className="outline tf-ledger-review" onClick={onOpenIssues}>퇴근 누락 검토함</button>}
+    </> : <section className="card full-card attendance-management-card">
+      {dateControls}
       <div className="tabs attendance-tabs">{['전체','근무 중','퇴근 완료','지각','미출근','예정','휴무'].map(value => <button className={filter === value ? 'selected' : ''} onClick={() => setFilter(value)} key={value}>{value}<b>{value === '전체' ? rows.length : count(value)}</b></button>)}</div>
       <div className="attendance-table-wrap"><table className="attendance-status-table"><thead><tr><th>직원</th><th>구분</th><th>예정 근무</th><th>출근</th><th>퇴근</th><th>상태</th><th>지각</th><th>실제 근무</th><th><span className="sr-only">관리</span></th></tr></thead><tbody>{filteredRows.map(({ employee, attendance, planned, status, lateMinutes, worked }) => <tr key={employee.id} onClick={() => onSelect(employee)}><td><span className="attendance-person"><Avatar name={employee.name} color={employee.color}/><b>{employee.name}<small>{employee.role}</small></b></span></td><td><span className="attendance-team" style={{ '--team-color': employee.categoryColor }}>{employee.team}</span></td><td>{planned}</td><td className="attendance-time-value">{formatAttendanceTime(attendance?.checked_in_at)}</td><td className="attendance-time-value">{formatAttendanceTime(attendance?.checked_out_at)}</td><td><Chip type={statusType(status)}>{status}</Chip></td><td className={lateMinutes ? 'attendance-late-value' : ''}>{lateMinutes ? `${lateMinutes}분` : '-'}</td><td>{worked}</td><td><button type="button" className="outline" onClick={event => { event.stopPropagation(); onSelect(employee); }}>상세</button></td></tr>)}</tbody></table>{!filteredRows.length && <div className="attendance-empty">선택한 상태의 직원이 없습니다.</div>}</div>
-    </section>
-  </>;
+    </section>}
+  </Layout>;
 }
 
 const MONTHLY_SHIFT_TEMPLATES = [
@@ -9743,6 +9768,7 @@ function App() {
           : authContext.membership?.organization_id}
         renewalEnabled={process.env.NEXT_PUBLIC_TIMEFIT_RENEWAL_UI === "1"}
         ownerEvidence={Boolean(authContext.isOrganizationOwner)}
+        dataError={workforceError}
         onIssueTypeChange={renewalManagerEnabled ? section => changeWorkspaceSection("attendance", section) : undefined}
         payrollPolicy={organizationSettings}
         employees={employees}
@@ -9771,6 +9797,10 @@ function App() {
       />
     ) : (
       <Attendance
+        key={`${authContext.session?.user?.id}:${authContext.membership?.organization_id}`}
+        renewalEnabled={renewalManagerEnabled}
+        dataError={workforceError}
+        onOpenIssues={() => navigateManager("attendance", { issueType: "checkout", ...homeAttendanceReviewRange(currentKoreanDateKey()), returnTo: { id: "attendance", context: {} } })}
         employees={employees}
         checkedIn={checkedIn}
         setCheckedIn={setCheckedIn}
@@ -10078,7 +10108,7 @@ function App() {
       if (section === "ledger") navigateManager(page);
       else {
         const today = currentKoreanDateKey();
-        navigateManager(page, { issueType: section, ...payrollAttendanceRange(today.slice(0, 7), today) });
+        navigateManager(page, { issueType: section, ...homeAttendanceReviewRange(today) });
       }
       return;
     }

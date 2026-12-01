@@ -43,14 +43,15 @@ function WorkspaceNav({ mode, items, groups, active, onNavigate, subsections = {
   </nav>;
 }
 
-function WorkspaceSidebar({ mode, organizationName, identity, ...nav }) {
+function WorkspaceSidebar({ mode, enabled, organizationName, identity, ...nav }) {
   return <aside className="sidebar" id="workspace-sidebar">
-    <div className="brand"><span aria-hidden="true">✓</span><b>timefit</b></div>
-    <WorkspaceNav mode={mode} {...nav} />
+    <div className="brand"><span aria-hidden="true">✓</span><b>{enabled ? "TimeFit" : "timefit"}</b></div>
+    {!enabled && <WorkspaceNav mode={mode} {...nav} />}
     <div className="store">
       <small>현재 {mode === 'manager' ? '사업장' : '계정'}</small>
       <b>{organizationName}</b><span>{identity}</span>
     </div>
+    {enabled && <WorkspaceNav mode={mode} {...nav} />}
   </aside>;
 }
 
@@ -95,8 +96,8 @@ export function WorkspaceShell({ mode, renewalEnabled = false, header, nav, chil
   };
   const toggleLabel = narrow ? '관리 메뉴 열기' : compact ? '사이드바 펼치기' : '사이드바 접기';
 
-  return <div className={['app', mode, enabled && 'workspace-v10', enabled && compact && 'workspace-v10-compact'].filter(Boolean).join(' ')}>
-    <WorkspaceSidebar mode={mode} {...nav} subsections={enabled ? nav.subsections : {}} />
+  return <div className={['app', mode, enabled && 'workspace-v10', enabled && 'workspace-place', enabled && compact && 'workspace-v10-compact'].filter(Boolean).join(' ')}>
+    <WorkspaceSidebar mode={mode} enabled={enabled} {...nav} subsections={enabled ? nav.subsections : {}} />
     <main>
       {header(enabled ? (
         <button className="workspace-v10-toggle" type="button" ref={opener}

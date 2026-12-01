@@ -1,5 +1,11 @@
 export const kstDate = (value = new Date()) => new Date(new Date(value).getTime() + 9 * 3600000).toISOString().slice(0, 10);
 export const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+// Review carryover independently of the payroll month without changing issue eligibility.
+export function homeAttendanceReviewRange(today = kstDate()) {
+  const firstOfMonth = `${today.slice(0, 7)}-01`;
+  const previousMonth = addDays(firstOfMonth, -1).slice(0, 7);
+  return { from: `${previousMonth}-01`, to: addDays(today, -1) };
+}
 export function payrollAttendanceRange(month, today = kstDate()) {
   const [year, monthNumber] = month.split('-').map(Number);
   const monthEnd = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
