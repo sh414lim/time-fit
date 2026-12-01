@@ -38,3 +38,19 @@ export async function calculateFromTimeFit({organizationId,periodStart,periodEnd
   const attendance=reconcileAttendance(records,{organizationId,staffId:id,periodStart,periodEnd,legacyComparison});
   return calculateEmployee({organizationId,employee,attendance,contracts,policies,weekly,deductions,review,periodStart,periodEnd});
 }
+
+// For the trusted worker only: load reviewed packets from its authorized source,
+// not from an untrusted HTTP client's calculation payload.
+export async function stageTimeFitPayroll(input,{rest=financeRest}={}) {
+  const {organizationId,runId=null,actorId,expectedVersion=0,periodStart,periodEnd,scheduledPayDate,employeeInputs}=input;
+  ensure(uuid.test(actorId)&&uuid.test(organizationId)&&(!runId||uuid.test(runId)),'INVALID_SCOPE');
+  ensure(Number.isSafeInteger(expectedVersion)&&expectedVersion>=0&&expectedVersion<=2147483647,'INVALID_VERSION');
+  const first=day(periodStart), last=day(periodEnd), payDay=day(scheduledPayDate);
+  ensure(first<=last&&last<=payDay,'INVALID_PERIOD');
+  ensure(Array.isArray(employeeInputs)&&employeeInputs.length>0&&employeeInputs.length<=250,'INVALID_PAYLOAD');
+  const snapshots=[];
+  for(const reviewed of employeeInputs) snapshots.push(await calculateFromTimeFit({...reviewed,organizationId,periodStart,periodEnd},{rest}));
+  return rest('rpc/timefit_payroll_v1_stage',{method:'POST',body:JSON.stringify({
+    p_org:organizationId,p_run:runId,p_actor:actorId,p_version:expectedVersion,p_start:first,p_end:last,p_pay_day:payDay,p_payload:snapshots
+  })});
+}
