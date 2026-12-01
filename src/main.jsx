@@ -8,6 +8,7 @@ import { scheduledPayroll } from './payrollComparison';
 import { attendanceMinutes, clockMinutes, attendanceMinuteOnWorkDate, payableAttendanceMinutes } from './payrollAttendance';
 import { openAttendanceComparisonPrintView } from './attendanceComparisonPdf';
 import { buildAttendanceComparisonRows } from './attendanceComparison';
+import { employeeScheduleRows, employeeScheduleEdit, employeeScheduleTimeError } from './employeeSchedule';
 import { usesFixedButterVillaBreak } from './payrollBreakPolicy';
 import { openSchedulePrintView } from './schedulePdf';
 import { OperationsHome, WeeklyFeedback, AttendanceIssueList, CardReviewList } from './features/operations/OperationsFeedback';
@@ -26,7 +27,7 @@ import ExpenseLedger from './features/finance/ExpenseLedger';
 import ManualExpenseForm from './features/finance/ManualExpenseForm';
 import { prepareReceiptFiles } from './features/finance/receiptQuality';
 import { createReceiptSubmission, processReceiptDocument } from './lib/supabase';
-import { acceptEmployeeInvitation, activateTabletDevice, archiveCostCenter, bootstrapTossPlaceConnection, createCorporateCard, createFeedbackItem, createLeaveRequest, createManagementAccount, createManualStaff, createMeetingNote, deleteFinanceDocument, deleteStaffCategory, deleteWorkSchedule, disconnectCorporateCard, ensureManagerOrganization, getAuthContext, getCachedOrganizationSalesDashboard, getManagerTabletOrganization, getOrganizationSettings, getStaticAttendanceQr, getTabletDeviceContext, getTossPlaceConnection, grantStaffLeave, importCardTransactions, importFeedbackItems, inviteEmployeeByCode, isAuthSessionError, loadCardTransactions, loadCorporateCards, loadCostCenters, loadDriveReceiptUploads, loadFeedbackItems, loadFinanceDocuments, loadManagementAccounts, loadMeetingNotes, loadOperationalAlerts, loadOrganizationSalesDashboard, loadPayrollWorkspace, loadStaffCategories, loadStaffSensitiveProfile, loadTabletDevices, loadWorkforce, manageManagementAccount, markOperationalAlertRead, openFinanceDocument, previewTabletLeaveRequest, recordQrAttendance, reviewLeaveRequest, reviewWorkSchedule, revokeTabletDevice, runMonthEndOperations, saveCostCenter, saveCustomTossPlaceCredentials, saveOrganizationSettings, savePayrollContract, savePayrollDraft, saveStaffCategory, saveStaffOrder, saveStaffSensitiveProfile, saveTossPlaceConnection, saveWorkSchedule, saveWorkSchedulesBulk, sendSettlementEmail, signIn, signOut, signUp, supabase, syncOrganizationSales, tabletAttendance, tabletLeaveRequest, updateCorporateCard, updateFeedbackItem, updateStaffPhone, updateStaffProfile, uploadFinanceDocument, uploadReceiptToGoogleDrive, uploadStaffAvatar } from './lib/supabase';
+import { acceptEmployeeInvitation, activateTabletDevice, archiveCostCenter, bootstrapTossPlaceConnection, createCorporateCard, createFeedbackItem, createLeaveRequest, createManagementAccount, createManualStaff, createMeetingNote, deleteFinanceDocument, deleteStaffCategory, deleteWorkSchedule, disconnectCorporateCard, ensureManagerOrganization, getAuthContext, getCachedOrganizationSalesDashboard, getManagerTabletOrganization, getOrganizationSettings, getStaticAttendanceQr, getTabletDeviceContext, getTossPlaceConnection, grantStaffLeave, importCardTransactions, importFeedbackItems, inviteEmployeeByCode, isAuthSessionError, loadCardTransactions, loadCorporateCards, loadCostCenters, loadDriveReceiptUploads, loadFeedbackItems, loadFinanceDocuments, loadManagementAccounts, loadMeetingNotes, loadOperationalAlerts, loadOrganizationSalesDashboard, loadPayrollWorkspace, loadStaffCategories, loadStaffSensitiveProfile, loadTabletDevices, loadWorkforce, manageManagementAccount, markOperationalAlertRead, openFinanceDocument, previewTabletLeaveRequest, recordQrAttendance, reviewLeaveRequest, reviewWorkSchedule, revokeTabletDevice, runMonthEndOperations, saveCostCenter, saveCustomTossPlaceCredentials, saveOrganizationSettings, savePayrollContract, savePayrollDraft, saveStaffCategory, saveStaffOrder, saveStaffSensitiveProfile, saveTossPlaceConnection, saveWorkSchedule, updateWorkScheduleTimes, saveWorkSchedulesBulk, sendSettlementEmail, signIn, signOut, signUp, supabase, syncOrganizationSales, tabletAttendance, tabletLeaveRequest, updateCorporateCard, updateFeedbackItem, updateStaffPhone, updateStaffProfile, uploadFinanceDocument, uploadReceiptToGoogleDrive, uploadStaffAvatar } from './lib/supabase';
 
 const KOREAN_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const currentKoreanDateKey = () => {
@@ -3998,7 +3999,7 @@ function Schedule({
   );
 }
 
-function ScheduleEditForm({ schedule, onSave, onDelete }) {
+function ScheduleEditForm({ schedule, onSave, onDelete, timeOnly = false }) {
   const timeMatch = String(schedule.time || "").match(
     /(\d{2}:\d{2})\s*[–-]\s*(\d{2}:\d{2})/,
   );
@@ -4014,8 +4015,15 @@ function ScheduleEditForm({ schedule, onSave, onDelete }) {
   const [breakEnd, setBreakEnd] = useState(schedule.breakEndsAt || "");
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [timeError, setTimeError] = useState("");
   const submit = async (event) => {
     event.preventDefault();
+    if (busy) return;
+    if (timeOnly) {
+      const error = employeeScheduleTimeError(start, end, breakStart, breakEnd);
+      setTimeError(error);
+      if (error) return;
+    }
     setBusy(true);
     try {
       await onSave({
@@ -4059,7 +4067,7 @@ function ScheduleEditForm({ schedule, onSave, onDelete }) {
           />
         </label>
       </div>
-      <div className="form-row">
+      {!timeOnly && <div className="form-row">
         <label>
           휴게시간(분)
           <input
@@ -4081,7 +4089,8 @@ function ScheduleEditForm({ schedule, onSave, onDelete }) {
             required
           />
         </label>
-      </div>
+      </div>}
+      {timeError && <p role="alert">{timeError}</p>}
       {deleting ? (
         <div className="schedule-delete-confirm">
           <b>이 근무 일정을 취소할까요?</b>
@@ -4106,13 +4115,13 @@ function ScheduleEditForm({ schedule, onSave, onDelete }) {
         </div>
       ) : (
         <div className="schedule-edit-actions">
-          <button
+          {onDelete && <button
             type="button"
             className="delete-link"
             onClick={() => setDeleting(true)}
           >
             일정 취소
-          </button>
+          </button>}
           <button className="submit" disabled={busy}>
             {busy ? "저장 중…" : "수정 저장"}
           </button>
@@ -7303,11 +7312,13 @@ function EmployeeDetail({
   onRefresh,
   canViewPayroll = false,
   canManageSchedule = false,
+  onEditSchedule,
+  initialAttendanceMonth,
 }) {
   const currentDateKey = useCurrentKoreanDateKey();
   const profile = employee || defaultEmployees[0];
   const [attendanceMonth, setAttendanceMonth] = useState(
-    currentDateKey.slice(0, 7),
+    initialAttendanceMonth || currentDateKey.slice(0, 7),
   );
   const attendanceComparison = useMemo(
     () =>
@@ -7393,16 +7404,17 @@ function EmployeeDetail({
             };
   const detailAttendance = attendanceMonthRows;
   const weekDays = weekDaysFor(currentDateKey);
-  const weeklySchedules = weekDays.map((day) => {
-    const shift = (schedules[day.id] || []).find(
-      ([name]) => name === profile.name,
-    );
-    return {
-      ...day,
-      time: shift?.[1] || "등록된 근무 없음",
-      shiftName: shift?.[2] || "-",
-    };
-  });
+  const scheduleRowsFor = (date) => employeeScheduleRows(schedules[date], profile.id);
+  const editScheduleButton = (shift, date, showTime = false) => {
+    const target = canManageSchedule && employeeScheduleEdit(shift, profile.id, date);
+    return target && onEditSchedule ? (
+      <button type="button" className="outline employee-schedule-edit"
+        aria-label={`${date} ${target.time} 근무시간 수정`}
+        onClick={() => onEditSchedule(target, attendanceMonth)}>
+        {showTime ? `${target.time} 수정` : "시간 수정"}
+      </button>
+    ) : null;
+  };
   const profileLeaves = leaveRequests
     .filter((request) => request.staffId === profile.id)
     .slice(0, 4);
@@ -7515,13 +7527,19 @@ function EmployeeDetail({
             </div>
             <button onClick={() => onNavigate("schedule")}>전체 보기</button>
           </div>
-          {weeklySchedules.map((item) => (
-            <div className="detail-row" key={item.id}>
-              <b>{item.id === currentDateKey ? "오늘" : item.label}</b>
-              <strong>{item.time}</strong>
-              <span>{item.shiftName}</span>
-            </div>
-          ))}
+          {weekDays.flatMap(day => {
+            const shifts = scheduleRowsFor(day.id);
+            return (shifts.length ? shifts : [null]).map((shift, index) => (
+              <div className="detail-row" key={shift?.[3] || `${day.id}-${index}`}>
+                <b>{day.id === currentDateKey ? "오늘" : day.label}</b>
+                <div className="employee-schedule-time">
+                  <strong>{shift?.[1] || "등록된 근무 없음"}</strong>
+                  {editScheduleButton(shift, day.id)}
+                </div>
+                <span>{shift?.[2] || "-"}</span>
+              </div>
+            ));
+          })}
         </section>
         <section className="card">
           <div className="card-title">
@@ -7654,6 +7672,11 @@ function EmployeeDetail({
                 <div>
                   <small>예정 근무표</small>
                   <b>{row.schedule}</b>
+                  {scheduleRowsFor(row.date).map(shift => (
+                    <React.Fragment key={shift[3] || shift[1]}>
+                      {editScheduleButton(shift, row.date, scheduleRowsFor(row.date).length > 1)}
+                    </React.Fragment>
+                  ))}
                 </div>
                 <div>
                   <small>실제 출퇴근</small>
@@ -9428,6 +9451,10 @@ function App() {
           item.approval_status || "approved",
           person.sortOrder,
           Boolean(item.break_paid),
+          item.break_starts_at?.slice(0, 5),
+          item.break_ends_at?.slice(0, 5),
+          item.updated_at,
+          item.status,
         ]);
         return result;
       }, {});
@@ -9936,6 +9963,7 @@ function App() {
         onRefresh={refreshWorkforceInPlace}
         canViewPayroll={canViewCompensation}
         canManageSchedule={canManageSchedule}
+        onEditSchedule={supabase ? (schedule) => setModal({ type: "employeeScheduleEdit", schedule, organizationId: authContext.membership?.organization_id, backTo: null }) : undefined}
       />
     ),
   };
@@ -10497,6 +10525,44 @@ function App() {
       );
     } catch (error) {
       setToast(error?.message === "schedule_time_conflict" ? "이미 등록된 근무 시간과 겹쳐요. 기존 일정을 확인해 주세요." : managementActionErrorMessage(error, "근무 일정을 수정하지 못했습니다."));
+    }
+  };
+  const updateEmployeeSchedule = async (schedule) => {
+    const organizationId = modal.organizationId;
+    const backTo = modal.backTo;
+    try {
+      const context = await revalidateManagementPermission("schedule.manage");
+      if (!organizationId || context.membership?.organization_id !== organizationId ||
+          activeOrganizationRef.current !== organizationId) {
+        throw new Error("사업장이 변경됐어요. 직원 상세에서 일정을 다시 열어 주세요.");
+      }
+      const saved = await updateWorkScheduleTimes({
+        ...schedule, organizationId, original: modal.schedule,
+      });
+      let refreshed = true;
+      try {
+        await refreshWorkforceInPlace();
+      } catch {
+        refreshed = false;
+      }
+      if (activeOrganizationRef.current !== organizationId) return;
+      setModal(current => current === modal ? backTo : current);
+      if (!refreshed) {
+        setToast("수정은 저장됐어요. 최신 일정이 보이지 않으면 화면을 새로고침해 주세요.");
+      } else {
+        setToast(saved.approval_status === "pending"
+          ? `${schedule.name}님의 일정 수정 승인을 요청했어요.`
+          : `${schedule.name}님의 근무시간을 수정했어요.`);
+      }
+    } catch (error) {
+      const message = error?.message;
+      setToast(message === "schedule_time_conflict"
+        ? "이미 등록된 근무 시간과 겹쳐요. 기존 일정을 확인해 주세요."
+        : message === "schedule_changed"
+          ? "일정이 이미 변경됐거나 취소됐어요. 화면을 새로고침한 뒤 다시 열어 주세요."
+          : error?.code === "23514" && String(message).includes("break_window")
+            ? "등록된 휴게 구간이 근무 시간 안에 있어야 해요."
+            : managementActionErrorMessage(error, "근무시간을 수정하지 못했습니다."));
     }
   };
   const removeSchedule = async (schedule) => {
@@ -11066,6 +11132,11 @@ function App() {
           />
         </Modal>
       )}
+      {modal?.type === "employeeScheduleEdit" && canManageSchedule && (
+        <Modal title="근무시간 수정" onClose={() => setModal(modal.backTo)}>
+          <ScheduleEditForm schedule={modal.schedule} onSave={updateEmployeeSchedule} timeOnly />
+        </Modal>
+      )}
       {modal?.type === "employeeDetail" && (
         <Modal
           title="직원 상세 정보"
@@ -11092,6 +11163,12 @@ function App() {
                   onRefresh={refreshWorkforceInPlace}
                   canViewPayroll={canViewCompensation}
                   canManageSchedule={canManageSchedule}
+                  initialAttendanceMonth={modal.attendanceMonth}
+                  onEditSchedule={supabase ? (schedule, attendanceMonth) => setModal({
+                    type: "employeeScheduleEdit", schedule,
+                    organizationId: authContext.membership?.organization_id,
+                    backTo: { type: "employeeDetail", staffId: employee.id, attendanceMonth },
+                  }) : undefined}
                 />
                 {authContext.isOrganizationOwner && (
                   <StaffAvatarUploader

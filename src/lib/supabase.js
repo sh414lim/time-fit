@@ -240,6 +240,22 @@ export async function saveWorkSchedule({ scheduleId = null, organizationId, staf
   if (error) throwWorkScheduleError(error); return data;
 }
 
+// Employee detail adjusts only times on an existing row, keeping the other schedule fields.
+export async function updateWorkScheduleTimes({ id, organizationId, staffId, date, startsAt, endsAt, original }) {
+  if (!id || !organizationId || !staffId || !date || !original?.startsAt || !original?.endsAt) throw new Error('schedule_changed');
+  let request = requireClient().from('timefit_user_work_schedules')
+    .update({ starts_at: startsAt, ends_at: endsAt })
+    .eq('id', id).eq('organization_id', organizationId).eq('staff_id', staffId).eq('work_date', date)
+    .eq('is_day_off', false).neq('status', 'cancelled');
+  request = original.updatedAt
+    ? request.eq('updated_at', original.updatedAt)
+    : request.eq('starts_at', original.startsAt).eq('ends_at', original.endsAt);
+  const { data, error } = await request.select('id,approval_status').maybeSingle();
+  if (error) throwWorkScheduleError(error);
+  if (!data) throw new Error('schedule_changed');
+  return data;
+}
+
 export async function saveWorkSchedulesBulk({ organizationId, staffIds, workDates, startsAt, endsAt, shiftName, breakMinutes = 0, breakStartsAt = null, breakEndsAt = null }) {
   const client = requireClient();
   const userId = (await client.auth.getUser()).data.user?.id;
