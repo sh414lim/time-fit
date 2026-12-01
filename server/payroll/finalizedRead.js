@@ -1,9 +1,11 @@
+import {payrollEnabled,isPayrollPilot} from './releaseGate.js';
 import {authenticatedUser,financeServerConfigured,financeRest} from '../api/_finance-server.js';
 import {documentData,paymentDate} from './documents.js';
 import {loadDocumentSource} from './output.js';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const valid=v=>typeof v==='string'&&uuid.test(v);
+const monthKey=v=>typeof v==='string'&&/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(v);
 
 export function finalizedPayrollView(source) {
   const r=documentData(source);
@@ -22,22 +24,28 @@ export function finalizedPayrollView(source) {
 }
 
 export function finalizedPayrollHandler({configured=financeServerConfigured,auth=authenticatedUser,rest=financeRest,
- enabled=()=>process.env.TIMEFIT_PAYROLL_V1_ENABLED==='1'}={}) {
+ enabled=payrollEnabled, inPilot=enabled===payrollEnabled?isPayrollPilot:()=>true}={}) {
   return async (req,res)=>{
     res.setHeader('Cache-Control','private, no-store');
     const fail=(status,error)=>res.status(status).json({ok:false,error});
     if(!enabled()) return fail(404,'NOT_FOUND');
     if(req.method!=='GET'){res.setHeader('Allow','GET');return fail(405,'METHOD_NOT_ALLOWED');}
-    const {organizationId,runId,staffId=null}=req.query??{};
-    if(!valid(organizationId)||!valid(runId)||(staffId!==null&&!valid(staffId)))return fail(400,'INVALID_SCOPE');
+    const {organizationId,runId,month,staffId=null}=req.query??{};
+    const byMonth=month!==undefined;
+    if(!valid(organizationId)||(byMonth?(!monthKey(month)||runId!==undefined||staffId!==null):
+      (!valid(runId)||(staffId!==null&&!valid(staffId)))))return fail(400,'INVALID_SCOPE');
+    if(!inPilot(organizationId)) return fail(404,'NOT_FOUND');
     if(!configured())return fail(503,'NOT_CONFIGURED');
     if(typeof req.headers.authorization!=='string'||!/^Bearer [^\s]+$/i.test(req.headers.authorization))return fail(401,'UNAUTHENTICATED');
     try{
       const actorId=(await auth(req))?.user?.id;
       if(!valid(actorId))return fail(401,'UNAUTHENTICATED');
-      const source=await loadDocumentSource({organizationId,runId,staffId,actorId},{rest});
+      const source=byMonth
+        ? await rest('rpc/timefit_payroll_v1_finalized_month',{method:'POST',
+          body:JSON.stringify({p_org:organizationId,p_month:month+'-01',p_actor:actorId})})
+        : await loadDocumentSource({organizationId,runId,staffId,actorId},{rest});
       const data=finalizedPayrollView(source);
-      if(data.runId!==runId.toLowerCase()||data.organizationId!==organizationId.toLowerCase()||
+      if((byMonth?data.periodStart!==month+'-01':data.runId!==runId.toLowerCase())||data.organizationId!==organizationId.toLowerCase()||
         (staffId!==null&&(data.employees.length!==1||data.employees[0].staffId!==staffId.toLowerCase())))return fail(502,'PAYROLL_READ_FAILED');
       return res.status(200).json({ok:true,data});
     }catch(error){

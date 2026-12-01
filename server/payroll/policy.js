@@ -1,3 +1,4 @@
+import {payrollEnabled,isPayrollPilot} from './releaseGate.js';
 import { authenticatedUser, financeRest, financeServerConfigured } from '../api/_finance-server.js';
 import {day,ensure,hasText} from './domain.js';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -11,7 +12,7 @@ function rules(input) {
     multipliers:Object.fromEntries(entries),baseCoverage:Object.fromEntries(coverage)};
 }
 export function policyHandler({configured=financeServerConfigured,auth=authenticatedUser,rest=financeRest,
- enabled=()=>process.env.TIMEFIT_PAYROLL_V1_ENABLED==='1'}={}) {
+ enabled=payrollEnabled, inPilot=enabled===payrollEnabled?isPayrollPilot:()=>true}={}) {
   return async (req,res)=>{
     res.setHeader('Cache-Control','private, no-store');
     const fail=(status,error)=>res.status(status).json({ok:false,error});
@@ -28,6 +29,7 @@ export function policyHandler({configured=financeServerConfigured,auth=authentic
           p_expected:src.expectedVersion};
       }catch{return fail(400,'INVALID_POLICY');}
     }
+    if(!inPilot(id)) return fail(404,'NOT_FOUND');
     if(!configured()) return fail(503,'NOT_CONFIGURED');
     try{
       if(typeof req.headers.authorization!=='string'||!/^Bearer [^\s]+$/i.test(req.headers.authorization)) return fail(401,'UNAUTHENTICATED');

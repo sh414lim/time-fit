@@ -5,6 +5,7 @@ import { WorkspaceShell } from './layout/WorkspaceShell';
 import { anchorWorkspacePages, flattenWorkspaceSubsections, getWorkspaceSubsections, getWorkspaceSubsection } from './layout/navigationModel';
 import QRCode from 'qrcode';
 import { openPayrollPrintView } from './payrollPdf';
+import { fetchFinalizedPayroll } from './lib/finalizedPayroll';
 import { scheduledPayroll } from './payrollComparison';
 import { attendanceMinutes, clockMinutes, attendanceMinuteOnWorkDate, payableAttendanceMinutes } from './payrollAttendance';
 import { openAttendanceComparisonPrintView } from './attendanceComparisonPdf';
@@ -4823,6 +4824,36 @@ function Payroll({
   const [loading, setLoading] = useState(!initialSnapshot.current);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [finalRead, setFinalRead] = useState(null);
+  const finalResult = finalRead?.key === cacheKey ? finalRead : null;
+  const finalized = finalResult?.data;
+  const finalLookup = Boolean(process.env.NEXT_PUBLIC_TIMEFIT_PAYROLL_V1_READ_ENABLED === "1" && canManage && cacheKey && /^\d{4}-\d{2}$/.test(month));
+  const finalBlocked = finalLookup && (!finalResult || finalResult.error);
+  useEffect(() => {
+    if (!finalLookup) return;
+    const abort = new AbortController();
+    fetchFinalizedPayroll({ organizationId, month, sessionClient: supabase, signal: abort.signal }).then(
+      (data) => { if (!abort.signal.aborted) setFinalRead({ key: cacheKey, data }); },
+      () => { if (!abort.signal.aborted) setFinalRead({ key: cacheKey, error: true }); },
+    );
+    return () => abort.abort();
+  }, [finalLookup, cacheKey, month, organizationId]);
+  const downloadFinalized = async () => {
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error || !data?.session?.access_token) throw Error();
+      const q = new URLSearchParams({ organizationId, runId: finalized.runId });
+      const response = await fetch('/api/payroll/register.xlsx?' + q, {
+        headers: { Authorization: 'Bearer ' + data.session.access_token }, cache: 'no-store',
+      });
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('application/vnd.openxmlformats')) throw Error();
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url; link.download = 'timefit-payroll-' + month + '-v' + finalized.revision + '.xlsx';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setMessage("확정 급여대장을 다운로드하지 못했습니다."); }
+  };
   const bounds = (value) => {
     const [year, monthNumber] = value.split("-").map(Number);
     return {
@@ -5070,6 +5101,7 @@ function Payroll({
       );
   };
   const saveDraft = async () => {
+    if (finalized || finalBlocked) return;
     if (!canManage)
       return setMessage("급여 초안 저장은 최고관리자만 할 수 있습니다.");
     setBusy(true);
@@ -5108,7 +5140,8 @@ function Payroll({
     event.preventDefault();
     if (!canManage)
       return setMessage("급여 계약 변경은 최고관리자만 할 수 있습니다.");
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const payType = form.get("payType");
     const rate = parseMoney(form.get("rate"));
     setBusy(true);
@@ -5124,7 +5157,7 @@ function Payroll({
         effective_from: form.get("effectiveFrom"),
         memo: form.get("memo") || null,
       });
-      event.currentTarget.reset();
+      formElement.reset();
       setMessage("급여 계약 이력을 저장했어요.");
       refresh();
     } catch (error) {
@@ -5193,13 +5226,14 @@ function Payroll({
           <div>
             <b>현재 상태</b>
             <p className="settings-help">
-              {workspace.draft
+              {finalized ? `정산 확정 · v${finalized.revision}` : finalBlocked
+                ? (finalResult?.error ? "확정본을 확인하지 못했습니다." : "확정본 확인 중…") : workspace.draft
                 ? `초안 저장됨${draftUpdatedLabel ? ` · ${draftUpdatedLabel} 기준` : ""}`
                 : "저장된 초안 없음"}
             </p>
           </div>
         </div>
-        {workspace.draft && (
+        {!finalized && !finalBlocked && workspace.draft && (
           <div
             className={`payroll-snapshot-notice ${draftNeedsRefresh ? "stale" : ""}`}
           >
@@ -5216,10 +5250,10 @@ function Payroll({
           </div>
         )}
         <div className="form-actions">
-          {canManage && (
+          {canManage && !finalized && (
             <button
               className="submit"
-              disabled={busy || loading || !rows.length}
+              disabled={busy || loading || finalBlocked || !rows.length}
               onClick={saveDraft}
             >
               {busy
@@ -5231,17 +5265,17 @@ function Payroll({
           )}
           <button
             className="outline"
-            disabled={loading || !rows.length}
+            disabled={loading || finalBlocked || !!finalized || !rows.length}
             onClick={() => printPayroll(null)}
           >
             전체 급여 PDF
           </button>
           <button
             className="outline"
-            disabled={!rows.length}
-            onClick={downloadCsv}
+            disabled={finalBlocked || (!finalized && !rows.length)}
+            onClick={finalized ? downloadFinalized : downloadCsv}
           >
-            CSV 다운로드
+            {finalized ? "Excel 다운로드" : "CSV 다운로드"}
           </button>
         </div>
       </section>
@@ -5317,14 +5351,14 @@ function Payroll({
       )}
       <section className="pay-cards">
         <div className="card">
-          <p>{workspace.draft ? "저장된 초안 인건비" : "예상 총 인건비"}</p>
-          <strong>{formatMoney(total)}</strong>
-          <span>{workspace.draft ? "저장된 세전 스냅샷" : "세전 예상액"}</span>
+          <p>{finalized ? "확정 총 인건비" : workspace.draft ? "저장된 초안 인건비" : "예상 총 인건비"}</p>
+          <strong>{finalBlocked ? "—" : formatMoney(finalized ? finalized.employees.reduce((sum, row) => sum + row.gross, 0) : total)}</strong>
+          <span>{finalized ? "확정 지급 합계" : workspace.draft ? "저장된 세전 스냅샷" : "세전 예상액"}</span>
         </div>
         <div className="card">
           <p>급여 산정 대상</p>
           <strong>
-            {rows.length}
+            {finalBlocked ? "—" : (finalized?.employees.length ?? rows.length)}
             <small>명</small>
           </strong>
           <span>실제 근태와 계약 기준</span>
@@ -5350,7 +5384,7 @@ function Payroll({
           )}
         </div>
       </section>
-      {missingContracts.length > 0 && (
+      {!finalized && !finalBlocked && missingContracts.length > 0 && (
         <div className="payroll-contract-warning" role="status">
           <span>
             계약 이력 미등록 {missingContracts.length}명 ·{" "}
@@ -5382,14 +5416,20 @@ function Payroll({
       <section className="card full-card" data-workspace-section="staff">
         <div className="card-title">
           <div>
-            <h2>직원별 급여 초안</h2>
-            <p>
-              시급은 운영 설정의 반올림 단위가 적용된 실제 퇴근 완료 시간을
-              사용합니다.
-            </p>
+            <h2>{finalized ? "직원별 확정 급여" : "직원별 급여 초안"}</h2>
+            <p>{finalized ? "확정된 지급·공제·실지급 기준입니다." : "시급은 운영 설정의 반올림 단위가 적용된 실제 퇴근 완료 시간을 사용합니다."}</p>
           </div>
         </div>
-        {loading ? (
+        {finalized ? finalized.employees.map(row => (
+          <div className="salary-row" key={row.staffId}>
+            <span className="grow"><b>{row.name}</b><small>{row.wageType === "MONTHLY" ? "월급제" : "시급제"} · 지급일 {row.actualPayDate || "미확인"}</small></span>
+            <span>지급 {formatMoney(row.gross)} · 공제 {formatMoney(row.deduction)}</span>
+            <span className="payroll-row-amount"><strong>{formatMoney(row.net)}</strong></span>
+            <Chip type="green">확정</Chip>
+          </div>
+        )) : finalResult?.error ? (
+          <p className="empty-state">확정본 조회에 실패했습니다. 다시 접속해 주세요.</p>
+        ) : loading || finalBlocked ? (
           <LoadingBar label="급여 계약과 근태를 불러오는 중…" />
         ) : rows.length ? (
           rows.map((row) => (

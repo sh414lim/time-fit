@@ -22,8 +22,8 @@ test('transition is default-off and derives actor from verified session',async()
 });
 test('personal PDF download uses only session identity and verifies the stored checksum',async()=>{
  const bytes=Buffer.from('%PDF-synthetic'); const sha256=createHash('sha256').update(bytes).digest('hex');
- const handler=ownPayslipsHandler({enabled:()=>true,configured:()=>true,auth,rest:async(_path,o)=>{
-  assert.deepEqual(JSON.parse(o.body),{p_actor:id,p_doc:doc});return {pdf:bytes.toString('base64'),sha256};
+ const handler=ownPayslipsHandler({enabled:()=>true,pilotId:()=>org,configured:()=>true,auth,rest:async(_path,o)=>{
+  assert.deepEqual(JSON.parse(o.body),{p_actor:id,p_org:org,p_doc:doc});return {pdf:bytes.toString('base64'),sha256};
  }});
  const out=res();await handler({method:'GET',query:{documentId:doc,actorId:org},headers:{authorization:'Bearer test'}},out);
  assert.equal(out.code,200);assert.equal(out.headers['Cache-Control'],'private, no-store');assert.deepEqual(out.body,bytes);
@@ -71,4 +71,23 @@ test('finalized payroll read is owner scoped, default-off, and does not expose b
  assert.equal(out.body.data.employees[0].net,2283000);
  wrongScope=true;
  out=res();await handler(req,out);assert.equal(out.code,502);
+});
+
+test('latest finalized month derives its identity from the authenticated session',async()=>{
+ const {finalizedPayrollHandler}=await import('../server/payroll/finalizedRead.js');
+ const {goldenPayroll}=await import('./fixtures/payroll-v1.js');
+ const req={method:'GET',query:{organizationId:org,month:'2026-11',actorId:doc},headers:{authorization:'Bearer test'}};
+ let calls=0;
+ const handler=finalizedPayrollHandler({enabled:()=>true,inPilot:o=>o===org,configured:()=>true,auth,rest:async(path,o)=>{
+   calls++;
+   assert.equal(path,'rpc/timefit_payroll_v1_finalized_month');
+   assert.deepEqual(JSON.parse(o.body),{p_org:org,p_month:'2026-11-01',p_actor:id});
+   const fixture=goldenPayroll();
+   return {...fixture,organizationId:org,employees:fixture.employees.map(e=>({...e,organizationId:org}))};
+ }});
+ let out=res();await handler({...req,query:{...req.query,runId:doc}},out);assert.equal(out.code,400);
+ out=res();await handler({...req,query:{...req.query,month:'2026-13'}},out);assert.equal(out.code,400);
+ out=res();await handler({...req,query:{...req.query,organizationId:doc}},out);assert.equal(out.code,404);
+ assert.equal(calls,0);
+ out=res();await handler(req,out);assert.equal(out.code,200);assert.equal(calls,1);
 });

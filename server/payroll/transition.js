@@ -1,10 +1,11 @@
+import {payrollEnabled,isPayrollPilot} from './releaseGate.js';
 import { authenticatedUser, financeRest, financeServerConfigured } from '../api/_finance-server.js';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const statuses={ FORBIDDEN:403,RUN_NOT_FOUND:404,STAFF_NOT_FOUND:404,VERSION_CONFLICT:409,
   IDEMPOTENCY_CONFLICT:409,RUN_LOCKED:409,REVIEW_REQUIRED:422,STALE_ATTENDANCE_REVIEW:409,REVISION_REASON_REQUIRED:422,INVALID_COMMAND:400 };
 export function transitionHandler({configured=financeServerConfigured,auth=authenticatedUser,rest=financeRest,
-  enabled=()=>process.env.TIMEFIT_PAYROLL_V1_ENABLED==='1'}={}) {
+  enabled=payrollEnabled, inPilot=enabled===payrollEnabled?isPayrollPilot:()=>true}={}) {
   return async (req,res)=>{
     res.setHeader('Cache-Control','private, no-store');
     const reply=(status,error)=>res.status(status).json({ok:false,error});
@@ -17,6 +18,7 @@ export function transitionHandler({configured=financeServerConfigured,auth=authe
         || !['REVIEW','FINALIZE','REVISE'].includes(action)
         || (action==='REVIEW' ? typeof staffId!=='string'||!uuid.test(staffId) : staffId!=null)
         || (reason!=null&&(typeof reason!=='string'||reason.length>1000))) return reply(400,'INVALID_COMMAND');
+    if(!inPilot(organizationId)) return reply(404,'NOT_FOUND');
     if(!configured()) return reply(503,'NOT_CONFIGURED');
     try {
       if(typeof req.headers.authorization!=='string'||!/^Bearer [^\s]+$/i.test(req.headers.authorization)) return reply(401,'UNAUTHENTICATED');

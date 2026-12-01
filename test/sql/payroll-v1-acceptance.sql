@@ -37,6 +37,9 @@ begin
  if (public.timefit_payroll_v1_document_source(org,r,_owner,staff)->'employees'->0->'actualPayDate') is distinct from 'null'::jsonb then raise exception 'SCHEDULED REPORTED AS ACTUAL';end if;
  a=public.timefit_payroll_v1_transition(org,r,_owner,k3,2,'REVISE',null,'fixture correction');
  if a->>'revisionRunId' is null or (select status from timefit_payroll_v1.runs where id=r)<>'FINALIZED' then raise exception 'REVISION MUTATED OLD RUN';end if;
+ if (public.timefit_payroll_v1_finalized_month(org,'2026-11-01',_owner)->>'id') is distinct from r::text then raise exception 'UNFINALIZED REVISION SHADOWED FINAL';end if;
+ begin perform public.timefit_payroll_v1_finalized_month(org,'2026-11-01',worker);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'FORBIDDEN' then raise;end if;end;
+
  hash=encode(sha256(f),'hex');
  if public.timefit_payroll_v1_issue_payslip(org,r,staff,_owner,doc,'v1','2026-12-10',encode(f,'base64'),hash)<>doc then raise exception 'NOT ISSUED';end if;
  if public.timefit_payroll_v1_issue_payslip(org,r,staff,_owner,'70000000-0000-0000-0000-000000000002','v1','2026-12-10',encode(f,'base64'),hash)<>doc then raise exception 'DUPLICATE ISSUE';end if;
@@ -46,6 +49,8 @@ begin
  begin perform public.timefit_payroll_v1_own_payslips(stranger,doc);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'DOCUMENT_NOT_FOUND' then raise;end if;end;
  if (public.timefit_payroll_v1_own_payslips(worker,doc)->>'sha256') is distinct from hash then raise exception 'BINARY MISMATCH';end if;
  if (select count(*) from timefit_payroll_v1.delivery_events where document_id=doc)<>2 then raise exception 'BAD EVENT COUNT';end if;
+ if jsonb_array_length(public.timefit_payroll_v1_own_payslips_in_org(worker,org))<>1 then raise exception 'OWN LIST MISSING';end if;
+ if jsonb_array_length(public.timefit_payroll_v1_own_payslips_in_org(worker,'20000000-0000-0000-0000-000000000002'))<>0 then raise exception 'WRONG ORG LIST';end if;
  -- An offboarded employee cannot retrieve the same statement through the portal.
  delete from public.timefit_user_memberships where organization_id=org and user_id=worker;
  if jsonb_array_length(public.timefit_payroll_v1_own_payslips(worker))<>0 then raise exception 'OFFBOARDING LIST';end if;

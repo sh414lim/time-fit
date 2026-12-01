@@ -1,3 +1,4 @@
+import {payrollEnabled,isPayrollPilot} from './releaseGate.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {authenticatedUser,financeRest,financeServerConfigured} from '../api/_finance-server.js';
 import {ensure,hasText} from './domain.js';
@@ -24,7 +25,7 @@ export async function issuePersonalPayslip({organizationId,runId,actorId,staffId
     p_doc:documentId,p_template:templateVersion,p_paid_on:verifiedPaidOn,p_pdf:data.bytes.toString('base64'),p_sha:hash});
 }
 export function registerExportHandler({configured=financeServerConfigured,auth=authenticatedUser,rest=financeRest,
- enabled=()=>process.env.TIMEFIT_PAYROLL_V1_ENABLED==='1'}={}) {
+ enabled=payrollEnabled, inPilot=enabled===payrollEnabled?isPayrollPilot:()=>true}={}) {
   return async(req,res)=>{
     res.setHeader('Cache-Control','private, no-store');
     const fail=(status,error)=>res.status(status).json({ok:false,error});
@@ -32,6 +33,7 @@ export function registerExportHandler({configured=financeServerConfigured,auth=a
     if(req.method!=='GET') return fail(405,'METHOD_NOT_ALLOWED');
     const {organizationId,runId}=req.query??{};
     if(![organizationId,runId].every(x=>typeof x==='string'&&uuid.test(x))) return fail(400,'INVALID_SCOPE');
+    if(!inPilot(organizationId)) return fail(404,'NOT_FOUND');
     if(!configured()) return fail(503,'NOT_CONFIGURED');
     try {
       if(typeof req.headers.authorization!=='string'||!/^Bearer [^\s]+$/i.test(req.headers.authorization)) return fail(401,'UNAUTHENTICATED');
