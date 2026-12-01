@@ -48,8 +48,13 @@ export async function stageTimeFitPayroll(input,{rest=financeRest}={}) {
   const first=day(periodStart), last=day(periodEnd), payDay=day(scheduledPayDate);
   ensure(first<=last&&last<=payDay,'INVALID_PERIOD');
   ensure(Array.isArray(employeeInputs)&&employeeInputs.length>0&&employeeInputs.length<=250,'INVALID_PAYLOAD');
+  const policyRows=await rest('rpc/timefit_payroll_v1_manage_policy',{method:'POST',
+    body:JSON.stringify({p_org:organizationId,p_actor:actorId})});
+  ensure(Array.isArray(policyRows),'POLICY_MISSING');
+  const policies=policyRows.map(v=>({...v,approvedRules:true,rounding:v.rules?.rounding,
+    multipliers:v.rules?.multipliers,baseCoverage:v.rules?.baseCoverage}));
   const snapshots=[];
-  for(const reviewed of employeeInputs) snapshots.push(await calculateFromTimeFit({...reviewed,organizationId,periodStart,periodEnd},{rest}));
+  for(const reviewed of employeeInputs) snapshots.push(await calculateFromTimeFit({...reviewed,organizationId,periodStart,periodEnd,policies},{rest}));
   return rest('rpc/timefit_payroll_v1_stage',{method:'POST',body:JSON.stringify({
     p_org:organizationId,p_run:runId,p_actor:actorId,p_version:expectedVersion,p_start:first,p_end:last,p_pay_day:payDay,p_payload:snapshots
   })});
