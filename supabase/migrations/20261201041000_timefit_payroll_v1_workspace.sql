@@ -35,7 +35,8 @@ create table timefit_payroll_v1.runs (
   finalized_at timestamptz,
   unique(organization_id,period_start,period_end,revision),
   check(period_start <= period_end and scheduled_pay_date >= period_end),
-  check ((status = 'FINALIZED') = (finalized_at is not null and finalized_by is not null))
+  check ((status = 'FINALIZED' and finalized_at is not null and finalized_by is not null) or
+    (status <> 'FINALIZED' and finalized_at is null and finalized_by is null))
 );
 create table timefit_payroll_v1.snapshots (
   run_id uuid not null references timefit_payroll_v1.runs(id),

@@ -2,7 +2,7 @@ import { authenticatedUser, financeRest, financeServerConfigured } from '../api/
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const statuses={ FORBIDDEN:403,RUN_NOT_FOUND:404,STAFF_NOT_FOUND:404,VERSION_CONFLICT:409,
-  IDEMPOTENCY_CONFLICT:409,RUN_LOCKED:409,REVIEW_REQUIRED:422,REVISION_REASON_REQUIRED:422,INVALID_COMMAND:400 };
+  IDEMPOTENCY_CONFLICT:409,RUN_LOCKED:409,REVIEW_REQUIRED:422,STALE_ATTENDANCE_REVIEW:409,REVISION_REASON_REQUIRED:422,INVALID_COMMAND:400 };
 export function transitionHandler({configured=financeServerConfigured,auth=authenticatedUser,rest=financeRest,
   enabled=()=>process.env.TIMEFIT_PAYROLL_V1_ENABLED==='1'}={}) {
   return async (req,res)=>{

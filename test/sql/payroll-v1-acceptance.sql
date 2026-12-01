@@ -11,7 +11,7 @@ insert into public.timefit_user_memberships select organization_id,user_id from 
 insert into timefit_payroll_v1.runs(id,organization_id,period_start,period_end,scheduled_pay_date,revision,status,created_by)
  values('50000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','2026-11-01','2026-11-30','2026-12-10',1,'CALCULATED','10000000-0000-0000-0000-000000000001');
 insert into timefit_payroll_v1.snapshots(run_id,staff_id,gross,deduction,payload)
- values('50000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002',2550000,267000,'{}');
+ values('50000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002',2550000,267000,'{"attendance":{"lines":[]}}');
 do $$
 declare org uuid='20000000-0000-0000-0000-000000000001'; r uuid='50000000-0000-0000-0000-000000000001';
  _owner uuid='10000000-0000-0000-0000-000000000001'; worker uuid='10000000-0000-0000-0000-000000000002';
@@ -28,6 +28,9 @@ begin
  b=public.timefit_payroll_v1_transition(org,r,_owner,k1,0,'REVIEW',staff);
  if a is distinct from b or a->>'lockVersion'<>'1' then raise exception 'INVALID IDEMPOTENCY';end if;
  begin perform public.timefit_payroll_v1_transition(org,r,_owner,k2,0,'FINALIZE'); raise exception 'UNEXPECTED'; exception when raise_exception then if sqlerrm <> 'VERSION_CONFLICT' then raise;end if;end;
+ insert into public.timefit_user_attendance_records values ('80000000-0000-0000-0000-000000000001',org,staff,'2026-11-15',null,null,now());
+ begin perform public.timefit_payroll_v1_transition(org,r,_owner,k2,1,'FINALIZE'); raise exception 'UNEXPECTED'; exception when raise_exception then if sqlerrm <> 'STALE_ATTENDANCE_REVIEW' then raise;end if;end;
+ delete from public.timefit_user_attendance_records where id='80000000-0000-0000-0000-000000000001';
  a=public.timefit_payroll_v1_transition(org,r,_owner,k2,1,'FINALIZE');
  if a->>'state'<>'FINALIZED' then raise exception 'NOT FINALIZED';end if;
  begin update timefit_payroll_v1.snapshots set gross=0 where run_id=r; raise exception 'UNEXPECTED'; exception when raise_exception then if sqlerrm <> 'RUN_LOCKED' then raise;end if;end;
@@ -41,5 +44,10 @@ begin
  if (public.timefit_payroll_v1_own_payslips(worker,doc)->>'sha256') is distinct from hash then raise exception 'BINARY MISMATCH';end if;
  if (select count(*) from timefit_payroll_v1.delivery_events where document_id=doc)<>2 then raise exception 'BAD EVENT COUNT';end if;
  if (select net from timefit_payroll_v1.snapshots where run_id=r)<>2283000 then raise exception 'BAD NET';end if;
+ b=public.timefit_payroll_v1_stage(org,(a->>'revisionRunId')::uuid,_owner,0,'2026-11-01','2026-11-30','2026-12-10',
+   jsonb_build_array(jsonb_build_object('organizationId',org,'periodStart','2026-11-01','periodEnd','2026-11-30','employee',jsonb_build_object('id',staff),
+   'attendance','{"lines":[]}'::jsonb,'earnings','[{"amount":2550000}]'::jsonb,'deductions','[{"amount":267000}]'::jsonb,
+   'reviewEvidence','synthetic','currency','KRW','gross',2550000,'deduction',267000,'net',2283000)));
+ if b->>'status'<>'CALCULATED' or b->>'lockVersion'<>'1' then raise exception 'BAD STAGED RUN';end if;
 end $$;
 rollback;

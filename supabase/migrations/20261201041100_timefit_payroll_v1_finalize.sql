@@ -70,6 +70,21 @@ begin
       or exists(select 1 from timefit_payroll_v1.snapshots s where s.run_id=r.id and
         (s.reviewed_by is null or not exists(select 1 from public.timefit_user_staff st where st.id=s.staff_id and st.organization_id=p_org)))
       then raise exception 'REVIEW_REQUIRED'; end if;
+    perform 1 from public.timefit_user_attendance_records a
+      join timefit_payroll_v1.snapshots s on s.run_id=r.id and s.staff_id=a.staff_id
+      where a.organization_id=p_org and a.work_date between r.period_start and r.period_end for share of a;
+    if exists(select 1 from timefit_payroll_v1.snapshots s where s.run_id=r.id and (
+      jsonb_typeof(s.payload#>'{attendance,lines}') is distinct from 'array'
+      or jsonb_array_length(s.payload#>'{attendance,lines}') <> (
+        select count(*) from public.timefit_user_attendance_records a where a.organization_id=p_org and a.staff_id=s.staff_id
+          and a.work_date between r.period_start and r.period_end
+      )
+      or exists(select 1 from jsonb_array_elements(s.payload#>'{attendance,lines}') as l(el) where not exists(
+        select 1 from public.timefit_user_attendance_records a where a.id=(el->>'attendanceId')::uuid and a.organization_id=p_org and a.staff_id=s.staff_id
+          and a.work_date between r.period_start and r.period_end and a.updated_at=(el->>'sourceVersion')::timestamptz
+          and a.checked_in_at=(el->>'from')::timestamptz and a.checked_out_at=(el->>'to')::timestamptz
+      ))
+    )) then raise exception 'STALE_ATTENDANCE_REVIEW'; end if;
     update timefit_payroll_v1.runs set status='FINALIZED',lock_version=lock_version+1,
       finalized_at=clock_timestamp(),finalized_by=p_actor where id=r.id returning * into r;
   else
