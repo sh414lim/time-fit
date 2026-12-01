@@ -11,7 +11,7 @@ import { buildAttendanceComparisonRows } from './attendanceComparison';
 import { employeeScheduleRows, employeeScheduleEdit, employeeScheduleTimeError } from './employeeSchedule';
 import { usesFixedButterVillaBreak } from './payrollBreakPolicy';
 import { openSchedulePrintView } from './schedulePdf';
-import { OperationsHome, WeeklyFeedback, AttendanceIssueList, CardReviewList } from './features/operations/OperationsFeedback';
+import { OperationsHome, WeeklyFeedback, AttendanceIssueList, AttendanceCorrection, CardReviewList } from './features/operations/OperationsFeedback';
 import { attendanceIssues, payrollAttendanceRange, staffTodayStatus } from '../shared/operations.js';
 import { invalidateViewCache, readViewCache, writeViewCache } from './lib/viewCache';
 import { groupStaffByType } from './lib/staffGrouping';
@@ -7313,6 +7313,7 @@ function EmployeeDetail({
   canViewPayroll = false,
   canManageSchedule = false,
   onEditSchedule,
+  onCorrectAttendance,
   initialAttendanceMonth,
 }) {
   const currentDateKey = useCurrentKoreanDateKey();
@@ -7403,6 +7404,20 @@ function EmployeeDetail({
               ],
             };
   const detailAttendance = attendanceMonthRows;
+  const attendanceRecordByDate = useMemo(() => new Map(
+    (profile.attendanceHistory || []).filter(record => record.staff_id === profile.id)
+      .map(record => [record.work_date, record]),
+  ), [profile]);
+  const attendanceCorrectionButton = (date) => {
+    const record = attendanceRecordByDate.get(date);
+    if (!onCorrectAttendance || !record?.checked_in_at || !record.updated_at || date > currentDateKey) return null;
+    return <button type="button" className="outline employee-schedule-edit"
+      aria-label={`${date} 실제 출퇴근 정정`}
+      onClick={() => onCorrectAttendance({
+        key: record.id, employee: { id: profile.id, name: profile.name }, date, record,
+        types: record.checked_out_at ? ["checkout"] : [],
+      }, attendanceMonth)}>출퇴근 정정</button>;
+  };
   const weekDays = weekDaysFor(currentDateKey);
   const scheduleRowsFor = (date) => employeeScheduleRows(schedules[date], profile.id);
   const editScheduleButton = (shift, date, showTime = false) => {
@@ -7684,6 +7699,7 @@ function EmployeeDetail({
                     {formatAttendanceTime(row.checkedInAt)} ~{" "}
                     {formatAttendanceTime(row.checkedOutAt)}
                   </b>
+                  {attendanceCorrectionButton(row.date)}
                 </div>
                 <div>
                   <small>체류 · 휴게 차감</small>
@@ -9964,6 +9980,10 @@ function App() {
         canViewPayroll={canViewCompensation}
         canManageSchedule={canManageSchedule}
         onEditSchedule={supabase ? (schedule) => setModal({ type: "employeeScheduleEdit", schedule, organizationId: authContext.membership?.organization_id, backTo: null }) : undefined}
+        onCorrectAttendance={supabase && canCorrectAttendance ? (issue) => setModal({
+          type: "employeeAttendanceEdit", issue,
+          organizationId: authContext.membership?.organization_id, backTo: null,
+        }) : undefined}
       />
     ),
   };
@@ -11137,6 +11157,25 @@ function App() {
           <ScheduleEditForm schedule={modal.schedule} onSave={updateEmployeeSchedule} timeOnly />
         </Modal>
       )}
+      {modal?.type === "employeeAttendanceEdit" && canCorrectAttendance && (
+        <Modal title="실제 출퇴근 정정" onClose={() => setModal(modal.backTo)}>
+          <AttendanceCorrection issue={modal.issue} organizationId={modal.organizationId}
+            canCorrect embedded beforeSave={() => {
+              if (activeOrganizationRef.current !== modal.organizationId) {
+                throw new Error("사업장이 변경됐어요. 직원 상세에서 기록을 다시 열어 주세요.");
+              }
+            }}
+            onSaved={async () => {
+              let refreshed = true;
+              try { await refreshWorkforceInPlace(); } catch { refreshed = false; }
+              if (activeOrganizationRef.current !== modal.organizationId) return;
+              setModal(current => current === modal ? modal.backTo : current);
+              setToast(refreshed ? "실제 출퇴근을 정정했어요. 저장된 급여는 변경하지 않았습니다."
+                : "정정은 저장됐어요. 최신 기록은 화면을 새로고침해 주세요.");
+            }}
+          />
+        </Modal>
+      )}
       {modal?.type === "employeeDetail" && (
         <Modal
           title="직원 상세 정보"
@@ -11166,6 +11205,11 @@ function App() {
                   initialAttendanceMonth={modal.attendanceMonth}
                   onEditSchedule={supabase ? (schedule, attendanceMonth) => setModal({
                     type: "employeeScheduleEdit", schedule,
+                    organizationId: authContext.membership?.organization_id,
+                    backTo: { type: "employeeDetail", staffId: employee.id, attendanceMonth },
+                  }) : undefined}
+                  onCorrectAttendance={supabase && canCorrectAttendance ? (issue, attendanceMonth) => setModal({
+                    type: "employeeAttendanceEdit", issue,
                     organizationId: authContext.membership?.organization_id,
                     backTo: { type: "employeeDetail", staffId: employee.id, attendanceMonth },
                   }) : undefined}
