@@ -25,7 +25,7 @@ test('모든 공개 API가 중복 없이 기능별 그룹에 등록되어 있다
   const files = readdirSync(new URL('../server/api/', import.meta.url))
     .filter(file => file.endsWith('.js') && !file.startsWith('_'))
     .map(file => file.slice(0, -3));
-  files.push('payroll/transition', 'me/payslips', 'payroll/register.xlsx');
+  files.push('payroll/transition', 'me/payslips', 'payroll/register.xlsx', 'payroll/policies');
   assert.equal(new Set(names).size, names.length);
   assert.deepEqual(names.sort(), files.sort());
   assert.deepEqual(Object.keys(handlers).sort(), files.sort());

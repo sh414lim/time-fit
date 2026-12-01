@@ -53,5 +53,11 @@ begin
  if public.timefit_payroll_v1_document_source(org,r,_owner,staff)->>'issuerName'<>'가상 사업장' then raise exception 'ISSUER SNAPSHOT CHANGED';end if;
  if jsonb_array_length(public.timefit_payroll_v1_document_source(org,r,_owner,staff)->'employees')<>1 then raise exception 'BAD DOCUMENT SOURCE';end if;
  begin perform public.timefit_payroll_v1_document_source(org,r,worker,staff);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'FORBIDDEN' then raise;end if;end;
+ a=public.timefit_payroll_v1_manage_policy(org,_owner,'{"rounding":"HALF_UP","approvalEvidence":"fixture approved"}',
+  current_date+2,current_date+3,0);
+ if a->>'version'<>'1' then raise exception 'POLICY NOT STORED';end if;
+ begin perform public.timefit_payroll_v1_manage_policy(org,_owner,'{"rounding":"FLOOR","approvalEvidence":"fixture"}',
+   current_date+3,null,1);raise exception 'UNEXPECTED';exception when raise_exception then if sqlerrm <> 'OVERLAPPING_VERSIONS' then raise;end if;end;
+ if jsonb_array_length(public.timefit_payroll_v1_manage_policy(org,_owner))<>1 then raise exception 'POLICY MISSING';end if;
 end $$;
 rollback;
