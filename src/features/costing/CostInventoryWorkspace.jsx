@@ -70,7 +70,7 @@ function Estimator() {
         </section>;
       })}
       <button type="button" className={styles.addButton} disabled={lines.length>=100} onClick={()=>setLines(current=>[...current,freshLine()])}>＋ 재료 추가</button>
-      <p className={styles.footnote}>매입금액에는 할인·배송비·부가세의 반영 여부를 확인한 금액을 입력해 주세요. 입력 내용은 서버에 저장되지 않으며, 화면을 나가거나 새로고침하면 초기화됩니다.</p>
+      <p className={styles.footnote}>매입금액에는 할인·배송비·부가세의 반영 여부를 확인한 금액을 입력해 주세요. 입력 내용은 서버에 저장되지 않으며, 새로고침하면 초기화됩니다.</p>
     </div>
     <aside className={styles.quoteColumn} aria-label="메뉴 원가 계산 결과">
       <section className={styles.quoteCard} aria-live="polite">
