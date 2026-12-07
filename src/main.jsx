@@ -27,6 +27,8 @@ import ExpenseLedger from './features/finance/ExpenseLedger';
 import ManualExpenseForm from './features/finance/ManualExpenseForm';
 import DailyWorkerTablet from './features/attendance/DailyWorkerTablet';
 import { prepareReceiptFiles } from './features/finance/receiptQuality';
+import { canSeeCostingNavigation } from './features/costing/workspaceModel.js';
+const CostInventoryWorkspace = React.lazy(() => import('./features/costing/CostInventoryWorkspace.jsx'));
 import { createReceiptSubmission, loadShortTermAttendance, loadShortTermWorkerDetail, processReceiptDocument } from './lib/supabase';
 import { acceptEmployeeInvitation, activateTabletDevice, archiveCostCenter, bootstrapTossPlaceConnection, createCorporateCard, createFeedbackItem, createLeaveRequest, createManagementAccount, createManualStaff, createMeetingNote, deleteFinanceDocument, deleteStaffCategory, deleteWorkSchedule, disconnectCorporateCard, ensureManagerOrganization, getAuthContext, getCachedOrganizationSalesDashboard, getManagerTabletOrganization, getOrganizationSettings, getStaticAttendanceQr, getTabletDeviceContext, getTossPlaceConnection, grantStaffLeave, importCardTransactions, importFeedbackItems, inviteEmployeeByCode, isAuthSessionError, loadCardTransactions, loadCorporateCards, loadCostCenters, loadDriveReceiptUploads, loadFeedbackItems, loadFinanceDocuments, loadManagementAccounts, loadMeetingNotes, loadOperationalAlerts, loadOrganizationSalesDashboard, loadPayrollWorkspace, loadStaffCategories, loadStaffSensitiveProfile, loadTabletDevices, loadWorkforce, manageManagementAccount, markOperationalAlertRead, openFinanceDocument, previewTabletLeaveRequest, recordQrAttendance, reviewLeaveRequest, reviewWorkSchedule, revokeTabletDevice, runMonthEndOperations, saveCostCenter, saveCustomTossPlaceCredentials, saveOrganizationSettings, savePayrollContract, savePayrollDraft, saveStaffCategory, saveStaffOrder, saveStaffSensitiveProfile, saveTossPlaceConnection, saveWorkSchedule, saveWorkSchedulesBulk, sendSettlementEmail, signIn, signOut, signUp, supabase, syncOrganizationSales, tabletAttendance, tabletLeaveRequest, updateCorporateCard, updateFeedbackItem, updateStaffPhone, updateStaffProfile, uploadFinanceDocument, uploadReceiptToGoogleDrive, uploadStaffAvatar } from './lib/supabase';
 
@@ -93,11 +95,11 @@ const defaultEmployees = [
 
 const nav = [
   ['dashboard', '홈', '⌂'], ['attendance', '출퇴근', '◷'], ['schedule', '스케줄', '▦'],
-  ['leave', '휴가 · 연차', '◫'], ['shortTerm', '단기직원 관리', '♟'], ['payroll', '급여 관리', '₩'], ['sales', '매출 분석', '▣'], ['documents', '지출 · 증빙', '▤'], ['feedback', '리뷰 · 컴플레인', '☏'], ['employees', '직원 관리', '♙'], ['settings', '운영 설정', '⚙'],
+  ['leave', '휴가 · 연차', '◫'], ['shortTerm', '단기직원 관리', '♟'], ['payroll', '급여 관리', '₩'], ['sales', '매출 분석', '▣'], ['documents', '지출 · 증빙', '▤'], ['costing', '원가 · 재고', '◇'], ['feedback', '리뷰 · 컴플레인', '☏'], ['employees', '직원 관리', '♙'], ['settings', '운영 설정', '⚙'],
 ];
 const managerMenuGroups = [
   { id: 'operations', label: '매장 운영', items: ['dashboard', 'attendance', 'shortTerm', 'schedule', 'leave', 'employees'] },
-  { id: 'finance', label: '정산 · 매출', items: ['payroll', 'sales', 'documents'] },
+  { id: 'finance', label: '정산 · 매출', items: ['payroll', 'sales', 'documents', 'costing'] },
   { id: 'collaboration', label: '협업 · 설정', items: ['feedback', 'settings'] },
 ];
 
@@ -10190,6 +10192,15 @@ function App() {
         canUpload={canUploadReceipts}
       />
     ) : null,
+    costing: canSeeCostingNavigation(authContext) ? (
+      <React.Suspense fallback={<p role="status">원가·재고 화면을 불러오는 중입니다.</p>}>
+        <CostInventoryWorkspace
+          key={[authContext.session?.user?.id,authContext.membership?.organization_id,authContext.membership?.role,authContext.managementAccount?.id,authContext.managementAccount?.status,...(authContext.managementAccount?.permissions || []).slice().sort()].join(':')}
+          authContext={authContext}
+          embedded
+        />
+      </React.Suspense>
+    ) : null,
     feedback: (
       <FeedbackHub organizationId={authContext.membership?.organization_id} />
     ),
@@ -10327,7 +10338,9 @@ function App() {
   const allowedPermissions = authContext.managementAccount?.permissions || [];
   const permittedNav = authContext.managementAccount
     ? nav.filter(([id]) =>
-        id === "documents"
+        id === "costing"
+          ? canSeeCostingNavigation(authContext)
+          : id === "documents"
           ? canViewFinance
           : id === "employees"
             ? allowedPermissions.includes("employee.view") ||
@@ -10335,7 +10348,7 @@ function App() {
             : permissionNavMap[id] &&
               allowedPermissions.includes(permissionNavMap[id]),
       )
-    : nav;
+    : nav.filter(([id]) => id !== 'costing' || canSeeCostingNavigation(authContext));
   const permittedGroups = managerMenuGroups
     .map((group) => ({
       ...group,

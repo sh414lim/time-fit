@@ -10,7 +10,7 @@
     "dependencies": 122,
     "proposedApiPaths": 51,
     "methodPathPairs": 79,
-    "checks": 667
+    "checks": 669
   },
   "phaseCounts": {
     "D0": 10,
@@ -21,9 +21,9 @@
     "D5": 2
   },
   "workStatusCounts": {
-    "planned": 40,
+    "in_progress": 6,
     "implemented": 3,
-    "in_progress": 5
+    "planned": 39
   },
   "topologicalOrder": [
     "PROC-01",
@@ -82,6 +82,8 @@
     "COST-15 aggregate does not create duplicate work",
     "every executable parent has work",
     "PROC-01 valid work status and stage",
+    "PROC-01 changed status has evidence",
+    "PROC-01 evidence files exist",
     "PROC-01 has two acceptance criteria",
     "PROC-01 dependencies exist",
     "PROC-01 has no future-stage dependency",
@@ -668,15 +670,15 @@
     "/api/costing/cost-policies unique method POST",
     "/api/costing/cost-policies has one handler specification",
     "51 unique proposed API paths",
-    "existing client command path covered: stock-correction",
-    "existing client command path covered: stock-transfer",
-    "existing client command path covered: stock-summary",
-    "existing client command path covered: stock-production",
-    "existing client command path covered: stock-consume",
     "existing client command path covered: stock-opening",
     "existing client command path covered: stock-waste",
-    "existing client command path covered: stock-receive",
     "existing client command path covered: stock-count-apply",
+    "existing client command path covered: stock-correction",
+    "existing client command path covered: stock-summary",
+    "existing client command path covered: stock-transfer",
+    "existing client command path covered: stock-receive",
+    "existing client command path covered: stock-consume",
+    "existing client command path covered: stock-production",
     "reference exists: docs/157-menu-costing-technical-spec-and-backlog-2026-12-06.md",
     "reference exists: docs/158-timefit-procurement-cost-integration-review-r2-2026-12-07.md",
     "reference exists: docs/159-timefit-menu-cost-procurement-inventory-final-design-r3-2026-12-07.md",
@@ -752,8 +754,8 @@
     "persistent DB application and operational activation"
   ],
   "artifactSha256": {
-    "docs/planning/timefit-cost-inventory-development-r6.json": "0987a886c00c5e51cb8e5d78de906c8240602a7dad6791aa98a1054402c143c0",
-    "docs/planning/TimeFit_Development_Backlog_R6.csv": "912783e99f243348a6e21edc4dfbcf8ec5209b85a64f71cfa1dc58ccdff7cb72",
+    "docs/planning/timefit-cost-inventory-development-r6.json": "035c8c26392e2eea3e4b7712096de553707bee7f3b0ff5516c9c00a13b11150a",
+    "docs/planning/TimeFit_Development_Backlog_R6.csv": "9a411559544159919df736fcca354188ea250f6cba46c148e288662846541b79",
     "docs/162-timefit-cost-inventory-development-plan-r6-2026-12-07.md": "1fe48db42dcbd79ea594dcbb663ec2213bd4a27186c36620c8d12fee7261b870",
     "docs/163-timefit-cost-inventory-work-orders-r6-2026-12-07.md": "b957624c12affb6c92471c13a9f533b74a5e95423bc93eb27bc0bbe410d45932"
   }

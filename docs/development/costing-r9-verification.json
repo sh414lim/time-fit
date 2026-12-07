@@ -1,0 +1,29 @@
+{
+  "asOf": "2026-12-07",
+  "iteration": "R9",
+  "scope": "manual menu quote and gated stock read UI",
+  "tests": {
+    "passed": 129,
+    "failed": 0,
+    "node": "22.13.1",
+    "scope": [
+      "costing-menu-quote",
+      "costing-workspace",
+      "costing-stock-api",
+      "costing-foundation",
+      "costing-read-api",
+      "costing-stock-domain",
+      "api-router",
+      "card-api",
+      "receipt-drive-upload"
+    ]
+  },
+  "productionBuild": "passed",
+  "planningChecks": 669,
+  "databaseSchemaModified": false,
+  "businessDataWritten": false,
+  "stockReadUiDefaultEnabled": false,
+  "signedJwtInventoryIntegrationVerified": false,
+  "productionBrowserVerification": "pending_at_commit",
+  "deployment": "pending_at_commit"
+}
