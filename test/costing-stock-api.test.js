@@ -65,3 +65,17 @@ test('server conflict retains its stable business error code', async () => {
   const api = createStockApi({ getAccessToken: async () => 'fake-test-session', fetchImpl: async () => ({ ok: false, status: 409, json: async () => ({ ok: false, code: 'STOCK_VERSION_CONFLICT', error: '재고가 변경되었습니다.' }) }) });
   await assert.rejects(api.postCommand('a', { kind: 'count', idempotencyKey: 'once', expectedRevision: 3 }), { code: 'STOCK_VERSION_CONFLICT', status: 409 });
 });
+
+test('a stalled token lookup times out and never sends a late request',async()=>{
+  let release;let calls=0;
+  const api=createStockApi({ timeoutMs:5,getAccessToken:()=>new Promise(resolve=>{release=resolve;}),fetchImpl:async()=>{calls++;} });
+  await assert.rejects(api.getSummary('a'),{ code:'REQUEST_TIMEOUT' });release('late-token');await Promise.resolve();await Promise.resolve();assert.equal(calls,0);
+});
+test('a stalled response body times out and aborts the request',async()=>{
+  let signal;const api=createStockApi({ timeoutMs:5,getAccessToken:async()=>'test',fetchImpl:async(_url,options)=>{signal=options.signal;return { ok:true,json:()=>new Promise(()=>{}) };} });
+  await assert.rejects(api.getSummary('a'),{ code:'REQUEST_TIMEOUT' });assert.equal(signal.aborted,true);
+});
+test('network failures never expose upstream diagnostics',async()=>{
+  const api=createStockApi({ getAccessToken:async()=>'test',fetchImpl:async()=>{throw new Error('sensitive-upstream-details');} });
+  await assert.rejects(api.getSummary('a'),error=>error.code==='NETWORK_UNAVAILABLE' && !error.message.includes('sensitive'));
+});

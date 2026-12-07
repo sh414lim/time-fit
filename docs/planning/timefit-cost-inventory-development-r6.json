@@ -317,10 +317,16 @@
       "dependsOn": [],
       "ownerRole": "기획/백엔드",
       "relativeSize": "S",
-      "status": "planned",
+      "status": "in_progress",
       "acceptance": [
         "기존 조직·부서·물리 위치의 역할과 기존 페이지 회귀 범위를 문서화한다.",
         "금액·수령·지출 상태와 권한이 서로 자동 확장되지 않게 계약한다."
+      ],
+      "verificationScope": "production_ui_entry_prepared",
+      "evidence": [
+        "src/main.jsx",
+        "pages/costing.jsx",
+        "src/features/costing/workspaceModel.js"
       ]
     },
     {
@@ -566,12 +572,15 @@
         "허용 위치별 수량, 마지막 실사, missingLocations, watermarks와 revision을 반환한다.",
         "원가 열 없이 unknown·음수·부분 범위·조회 실패를 구분한다."
       ],
-      "verificationScope": "mock_http_only",
+      "verificationScope": "quantity_dto_and_gated_read_ui",
       "evidence": [
         "server/api/costing-stock-summary.js",
         "server/api/_costing-reads.js",
         "server/domain/costing/readModels.js",
-        "test/costing-read-api.test.js"
+        "test/costing-read-api.test.js",
+        "src/features/costing/CostInventoryWorkspace.jsx",
+        "src/features/costing/workspaceModel.js",
+        "test/costing-workspace.test.js"
       ]
     },
     {
@@ -1978,12 +1987,12 @@
     "businessCompletion": false
   },
   "execution": {
-    "iteration": "R8",
+    "iteration": "R9",
     "asOf": "2026-12-07",
     "productionDeployed": false,
     "productionDatabaseModified": false,
     "nativeSqlVerified": true,
-    "milestoneReport": "docs/165-timefit-cost-inventory-database-and-merge-r8-2026-12-07.md",
+    "milestoneReport": "docs/166-timefit-cost-inventory-workspace-release-r9-2026-12-07.md",
     "blockers": [
       {
         "id": "PERMANENT_DB_APPLICATION_DEFERRED",
@@ -1997,6 +2006,22 @@
       "User mutation RPC and worker lease admission",
       "Material/location/opening/receipt UI and actual data"
     ],
-    "nativeSqlVerificationScope": "rollback_only_ddl_and_39_assertions"
+    "nativeSqlVerificationScope": "rollback_only_ddl_and_39_assertions",
+    "stockReadUiDefaultEnabled": false,
+    "deliveries": [
+      {
+        "id": "R9-MANUAL-COSTING-UI",
+        "scope": "Manual menu estimator and quantity-only stock preparation/read states",
+        "relatedWorkItems": [
+          "PROC-01",
+          "COST-03.a",
+          "INV-03.b"
+        ],
+        "deploymentStatus": "prepared_at_commit",
+        "businessDataWrites": false,
+        "persistentDatabaseApplied": false,
+        "fullInventoryWorkflowComplete": false
+      }
+    ]
   }
 }
