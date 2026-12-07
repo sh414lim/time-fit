@@ -1,0 +1,36 @@
+{
+  "contractVersion": "timefit.costing.v1",
+  "synthetic": true,
+  "cases": [
+    {
+      "id": "pack-2kg-6bags-3boxes",
+      "operation": "packBaseQuantity",
+      "input": { "packCount": "3", "contentQuantity": "2", "contentUnit": "kg", "unitsPerOuter": "6", "baseUnit": "g" },
+      "expected": "36000"
+    },
+    {
+      "id": "price-30000-per-2000g",
+      "operation": "unitPriceAp",
+      "input": ["30000", "2000"],
+      "expected": "15"
+    },
+    {
+      "id": "ep120-yield80-cost2250",
+      "operation": "quoteIngredient",
+      "input": { "quantity": "120", "unit": "g", "baseUnit": "g", "quantityBasis": "EP", "edibleYield": "0.8", "unitCostAp": "15" },
+      "expected": { "status": "complete", "cost": "2250", "displayKrw": "2250", "issues": [] }
+    },
+    {
+      "id": "rational-intermediate-not-rounded-per-leaf",
+      "operation": "quoteIngredient",
+      "input": { "quantity": "1", "unit": "g", "baseUnit": "g", "quantityBasis": "EP", "edibleYield": "0.3", "unitCostAp": "3" },
+      "expected": { "status": "complete", "cost": "10", "displayKrw": "10", "issues": [] }
+    },
+    {
+      "id": "large-total-is-not-limited-to-unit-price-width",
+      "operation": "quoteIngredient",
+      "input": { "quantity": "100", "unit": "g", "baseUnit": "g", "quantityBasis": "AP", "unitCostAp": "10000000000000" },
+      "expected": { "status": "complete", "cost": "1000000000000000", "displayKrw": "1000000000000000", "issues": [] }
+    }
+  ]
+}

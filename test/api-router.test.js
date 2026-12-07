@@ -6,6 +6,7 @@ import { cardRoutes } from '../server/routes/cards.js';
 import { financeRoutes } from '../server/routes/finance.js';
 import { operationRoutes } from '../server/routes/operations.js';
 import { salesRoutes } from '../server/routes/sales.js';
+import { costingRoutes } from '../server/routes/costing.js';
 
 const response = () => ({
   statusCode: 200, body: null,
@@ -19,11 +20,12 @@ test('Next.js API 경로는 단일 통합 라우터뿐이다', () => {
 });
 
 test('모든 공개 API가 중복 없이 기능별 그룹에 등록되어 있다', () => {
-  const routeGroups = [salesRoutes, financeRoutes, cardRoutes, operationRoutes];
+  const routeGroups = [salesRoutes, financeRoutes, cardRoutes, operationRoutes, costingRoutes];
   const names = routeGroups.flatMap(group => Object.keys(group));
   const files = readdirSync(new URL('../server/api/', import.meta.url))
     .filter(file => file.endsWith('.js') && !file.startsWith('_'))
-    .map(file => file.slice(0, -3));
+    .map(file => file.slice(0, -3))
+    .map(name => name.startsWith('costing-') ? 'costing/' + name.slice('costing-'.length) : name);
   assert.equal(new Set(names).size, names.length);
   assert.deepEqual(names.sort(), files.sort());
   assert.deepEqual(Object.keys(handlers).sort(), files.sort());

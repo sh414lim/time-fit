@@ -1,0 +1,51 @@
+/**
+ * Future authenticated HTTP boundary. The design preview does not import it.
+ * Endpoints are the proposed contract in docs/159; backend RPCs are not deployed.
+ */
+export class StockApiError extends Error {
+  constructor(code, message, status) { super(message); this.name = 'StockApiError'; this.code = code; this.status = status; }
+}
+
+const COMMAND_PATHS = Object.freeze({
+  opening: 'stock-opening', receive: 'stock-receive', produce: 'stock-production',
+  consume: 'stock-consume', waste: 'stock-waste', transfer: 'stock-transfer',
+  count: 'stock-count-apply', correction: 'stock-correction',
+});
+
+// PostgreSQL bigint revisions arrive as strings; retain every digit in JSON.
+// Existing callers may still supply a non-negative safe integer.
+function validRevision(value) {
+  if (Number.isSafeInteger(value)) return value >= 0;
+  return typeof value === 'string' && value.length <= 19 && /^(0|[1-9][0-9]*)$/.test(value)
+    && BigInt(value) <= 9223372036854775807n;
+}
+
+export function createStockApi({ getAccessToken, fetchImpl = globalThis.fetch }) {
+  if (typeof getAccessToken !== 'function') throw new TypeError('getAccessToken is required');
+  const request = async (path, organizationId, body, filters = {}) => {
+    if (!organizationId) throw new StockApiError('ORGANIZATION_REQUIRED', '사업장을 선택해 주세요.', 400);
+    const token = await getAccessToken();
+    if (!token) throw new StockApiError('SESSION_REQUIRED', '로그인이 필요합니다.', 401);
+    const query = new URLSearchParams({ organizationId });
+    if (!filters || typeof filters !== 'object' || Array.isArray(filters) || Object.entries(filters).some(([key, value]) => !['locationId','itemId'].includes(key) || typeof value !== 'string' || !value)) throw new StockApiError('INVALID_INPUT', '조회 조건을 확인해 주세요.', 400);
+    for (const [key, value] of Object.entries(filters)) query.set(key, value);
+    const response = await fetchImpl('/api/costing/' + path + (body ? '' : '?' + query), {
+      method: body ? 'POST' : 'GET', cache: 'no-store',
+      headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify({ ...body, organizationId }) } : {}),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.ok !== true) throw new StockApiError(result?.code || 'STOCK_REQUEST_FAILED', result?.error || '재고 작업을 완료하지 못했습니다.', response.status);
+    return result;
+  };
+  return {
+    getModuleSettings: organizationId => request('module-settings', organizationId),
+    getSummary: (organizationId, filters) => request('stock-summary', organizationId, undefined, filters),
+    postCommand: (organizationId, command) => {
+      const path = COMMAND_PATHS[command.kind];
+      if (!path) throw new StockApiError('COMMAND_UNSUPPORTED', '지원하지 않는 재고 작업입니다.', 400);
+      if (typeof command.idempotencyKey !== 'string' || !command.idempotencyKey.trim() || command.idempotencyKey.length > 200 || /[\u0000-\u001f\u007f]/.test(command.idempotencyKey) || !validRevision(command.expectedRevision)) throw new StockApiError('COMMAND_CONTRACT_INVALID', '요청 식별자와 기준 버전이 필요합니다.', 400);
+      return request(path, organizationId, { ...command, expectedRevision: String(command.expectedRevision) });
+    },
+  };
+}

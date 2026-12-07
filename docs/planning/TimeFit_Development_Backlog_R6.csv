@@ -1,0 +1,49 @@
+﻿작업 ID,상위 티켓,단계,작업,선행 작업,담당 역할,상대 크기,상태,완료 기준 1,완료 기준 2,API
+PROC-01,PROC-01,D0,기존 메뉴 진입·부서/위치·재무 경계 고정,,기획/백엔드,S,기획됨,기존 조직·부서·물리 위치의 역할과 기존 페이지 회귀 범위를 문서화한다.,금액·수령·지출 상태와 권한이 서로 자동 확장되지 않게 계약한다.,
+PROC-02,PROC-02,D0,원문 보존 추출 DTO·누락 규칙 고정,PROC-01,백엔드,M,구현됨(계약·단위검증),"unit, discount, tax, 주문/출고/수령 수량의 의미와 원본 행을 보존한다.",추출 실패/누락은 NULL 또는 unknown이며 임의 정상값을 채우지 않는다.,
+COST-01,COST-01,D0,정밀 계산·입력·검증 자료 고정,"PROC-01, PROC-02",도메인/QA,S,구현됨(계약·단위검증),"기준 단위, 수율, 원가 정책과 AP/EP 예제를 golden fixture로 고정한다.",금액·수량·bigint 버전은 문자열로 전송하고 허용 자릿수를 검사한다.,
+INV-01,INV-01,D0,재고 사건·시작 경계·프렙 방식 고정,"PROC-01, PROC-02, COST-01",기획/도메인,S,기획됨,가격 확인과 실제 입고를 분리하고 opening unknown/0/negative를 정의한다.,"tracked/virtual 경계, 실사 시점과 늦은 자료 처리 상태를 고정한다.",
+COST-02.a,COST-02,D0,검토 DB·마이그레이션·module settings/command receipts 보강,"COST-01, INV-01",DB/백엔드,L,진행중,R5의 SQL을 빈 검토 DB에서 실행하고 기존 부모 키·권한 CHECK와 대조한다.,module_settings와 command_receipts 보강안을 SQL·기본 거부·복구 절차와 함께 검토한다. 실제 적용은 별도 개발 단계다.,
+COST-02.b,COST-02,D0,사용자·관리자·작업자 인증과 safe DTO,"COST-02.a, PROC-01",백엔드/QA,L,진행중,owner/legacy manager/연결 관리 계정의 판정을 UI·서버·DB에서 일치시킨다.,일반 직원·양쪽 위치·타 조직·원본·가격 비노출과 제한 worker RPC를 실제 역할로 검증한다.,GET POST DELETE /api/costing/stock-access; GET PATCH /api/costing/module-settings
+INV-02.a,INV-02,D0,재고 테이블·키·불변 원장·잔액 재생성 검증,"COST-02.a, INV-01",DB/QA,L,진행중,R5 원장과 잔액 캐시가 같고 확정 이력 변경·조직 간 FK가 거절된다.,게시/실사/이동의 다중 연결 경쟁 테스트를 통과한다.,
+INV-02.b,INV-02,D0,사용자별 command RPC·원장 게시 경계,"INV-02.a, COST-02.b",백엔드,L,진행중,공통 키·정규화 hash·대상 revision·원천 binding을 한 트랜잭션에서 검증한다.,원장·잔액·감사·outbox·command receipt가 함께 commit/rollback된다.,
+COST-03.a,COST-03,D0,정밀 수량·단위·AP/EP 공통 엔진,"COST-01, PROC-02",도메인,M,구현됨(계약·단위검증),"2kg×6봉×3박스=36000g, EP120g/수율0.8=AP150g을 재현한다.",밀도·개당 중량 없이 다른 차원을 임의 환산하지 않는다.,
+COST-08.a,COST-08,D0,공통 outbox·worker lease·job 상태 기반,"COST-02.b, INV-02.a",백엔드,M,기획됨,외부 호출 동안 DB 잠금을 유지하지 않고 lease 만료 재시도가 같은 사건으로 수렴한다.,worker 신원·허용 job 종류·lease token을 DB 경계에서 검증하고 사용자 actor를 위조하지 않는다.,GET /api/costing/job-status; POST /api/costing/worker
+COST-04.a,COST-04,D1,재료·공급처·SKU·수율 등록,"COST-02.b, COST-03.a",백엔드/프론트,M,기획됨,가격 없는 품목과 포장 규격을 등록·조회하며 과거 규격은 보존한다.,기본 품목 등록이 전체 레시피 엔진 완성을 기다리지 않는다.,GET POST /api/costing/items; GET PATCH /api/costing/item-detail; GET POST /api/costing/suppliers; GET POST PATCH /api/costing/skus
+INV-03.a,INV-03,D1,위치·정책·기초 실사 작성/제출/적용,"INV-02.b, COST-04.a",백엔드/프론트,L,기획됨,이미 기록한 입고를 실사에 다시 가산하지 않으며 빈 입력과 0을 구분한다.,실사자·제출자·적용자와 기준 시각/sequence를 보존한다.,GET POST PATCH /api/costing/stock-locations; GET PATCH /api/costing/stock-settings; GET POST PATCH /api/costing/stock-counts; POST /api/costing/stock-opening
+INV-03.b,INV-03,D1,수량 전용 조회·상세 이력·오류 상태,INV-03.a,백엔드/프론트,M,진행중,"허용 위치별 수량, 마지막 실사, missingLocations, watermarks와 revision을 반환한다.",원가 열 없이 unknown·음수·부분 범위·조회 실패를 구분한다.,GET /api/costing/stock-summary; GET /api/costing/stock-history; GET /api/costing/stock-lots
+COST-05.a,COST-05,D1,매입 초안·수기 기준단가·가격 확정,"COST-04.a, COST-02.b",백엔드/도메인,M,기획됨,단가=해당 금액의 가격 기준 AP수량이며 단가 미확인과 무상 0이 구분된다.,가격 확정이 재고를 증가시키거나 지출을 추가 생성하지 않는다.,GET POST /api/costing/purchases; GET PATCH /api/costing/purchase-detail; POST /api/costing/purchase-confirm; POST /api/costing/price-confirm
+PROC-03.a,PROC-03,D1,기존 사진/PDF 증빙·추출→원천 수집함,"PROC-02, COST-08.a, COST-02.b",백엔드/프론트,M,기획됨,기존 document/extraction/line을 재사용하고 원문·추출 개정을 추적한다.,추출은 후보만 만들고 사용자 수령 확인 없이 입고하지 않는다.,POST /api/costing/receipt-import; GET POST /api/costing/procurement-sources
+PROC-04,PROC-04,D1,SKU 매핑·공통 매입·중복/충돌 대사,"PROC-03.a, COST-04.a, COST-05.a",백엔드/도메인,L,기획됨,같은 납품의 사진/API/청구서는 하나의 거래/수령 사건에 근거로 연결한다.,확실한 식별자가 없는 중복은 후보로 남기며 서로 다른 부분 납품은 병합하지 않는다.,POST /api/costing/source-review
+PROC-05,PROC-05,D1,매입↔지출 N:N 대사,"PROC-04, COST-05.a",백엔드/프론트,M,기획됨,합산/분할 결제의 통화·배분 한도를 검사하고 기존 지출을 중복 생성하지 않는다.,원가 권한만으로 원본 지출 전체를 읽거나 수정하지 못한다.,GET POST PATCH /api/costing/purchase-expense-links
+INV-04.a,INV-04,D1,수량 전용 수령 초안·실제 입고,"INV-03.a, COST-05.a, PROC-04",백엔드/프론트,L,기획됨,수령한 위치/로트/양만 증가하고 가격 미확인도 수량 기록이 가능하다.,서로 다른 요청 키로 같은 수령 사건을 보내도 한 번만 게시된다.,GET POST PATCH /api/costing/stock-receipts; POST /api/costing/stock-receive
+INV-05.a,INV-05,D1,직원식·수기 사용·폐기,INV-03.a,백엔드/프론트,M,기획됨,매출 없이 사용/폐기 사건을 남기며 가용량·기초재고·사유를 검사한다.,보류분 폐기 시 전체와 보류량이 함께 감소하며 중간 실패는 롤백된다.,POST /api/costing/stock-consume; POST /api/costing/stock-waste
+INV-05.b,INV-05,D1,위치 이동·보류/검수 해제,INV-05.a,백엔드/프론트,M,기획됨,양쪽 위치 권한과 같은 품목/로트/상태 합계 0을 검사한다.,보류/기한 제외의 합집합 계산과 물리 수량 보존을 검증한다.,POST /api/costing/stock-transfer; POST /api/costing/stock-hold
+INV-04.b,INV-04,D1,공급처 실물 반품·금융 환불·기본 정정,"INV-04.a, INV-05.b, PROC-05",백엔드/QA,L,기획됨,R5가 거절하는 전용 반품/반전/정정 command를 구현하고 원본 잔여량을 대사한다.,금융 환불은 수량을 바꾸지 않으며 잘못된 입고의 복구를 G1 전에 검증한다.,POST /api/costing/stock-correction; POST /api/costing/stock-return-supplier
+INV-09.a,INV-09,D1,수기 입출고와 정기 실사의 동시성,"INV-04.b, INV-05.b",DB/백엔드,L,기획됨,"장부10, 실측9, 이후사용4의 결과가5이며 늦은 실사 이전 자료는 대사 대기한다.",동일 시각으로 대사할 수 없는 관측은 별도 헤더로 분리한다.,POST /api/costing/stock-count-apply
+PROC-03.b,PROC-03,D1,CSV/XLSX 읽기·검증 미리보기,"PROC-03.a, PROC-04",백엔드,M,기획됨,형식·단위·행 오류를 반환하고 파일 미리보기만으로 매입/재고를 확정하지 않는다.,허용 파일·용량·행 수 제한과 수식/외부 링크 미실행 규칙을 정한다.,POST /api/costing/import-preview
+COST-04.b,COST-04,D1,재료/SKU 가져오기 확정·오류 복구,"COST-04.a, PROC-03.b",백엔드/프론트,M,기획됨,미리보기의 원본 hash/매핑/revision이 바뀌면 다시 검토하고 부분 실패를 표시한다.,중복 확정은 같은 결과이며 다른 입력은409로 반환한다.,POST /api/costing/import-confirm
+INV-10.a,INV-10,D1,실데이터 재고·입고·확인함 화면,"INV-03.b, INV-04.a, INV-05.b, INV-09.a",프론트/QA,M,기획됨,기존 시안의 금액 숨김을 실제 API 필드 보호로 연결하고 가상 자료 표시를 해제할 조건을 명확히 한다.,모바일·빈 상태·오류·초안 유지·충돌 후 재확인을 실제 브라우저에서 검증한다.,
+INV-12.a,INV-12,D1,G1 재고장부 파일럿·복구 훈련,"INV-10.a, INV-04.b, PROC-05, COST-04.b",QA/매장 운영,M,기획됨,실물 실사와 대표 입고/사용/폐기/이동/정정을 대조하고 모든 차이를 설명한다.,POS 자동 차감이 꺼진 범위를 화면과 운영 절차에 표시한다.,
+COST-03.b,COST-03,D2,중첩 레시피·원가·누락·순환 엔진,"COST-03.a, COST-04.a, COST-05.a",도메인/QA,L,기획됨,"AP/EP, 채널 부자재, 중첩, 반복 재료, 0/미확인/완성량 오류를 golden fixture로 검증한다.",LLM의 숫자를 원가 계산 결과로 사용하지 않는다.,
+COST-06,COST-06,D2,프렙 작성·발행·하위 버전 고정,"COST-03.b, COST-04.a, COST-02.b",백엔드/프론트,M,기획됨,발행 후 구성 불변·순환/깊이 제한·실제 산출 기준을 검증한다.,tracked/virtual 전환은 기존 이력·재고를 보존하는 개정으로 처리한다.,GET POST /api/costing/recipes; GET PATCH /api/costing/recipe-detail; POST /api/costing/recipe-publish
+COST-07,COST-07,D2,메뉴·고정 세트·채널별 시뮬레이션,"COST-05.a, COST-06",백엔드/프론트,L,기획됨,판매가·세금 근거·포장비·채널을 나눠 현재 견적과 저장/발행을 구분한다.,미확인 순판매가나 누락 단가를0으로 표시하지 않는다.,POST /api/costing/calculate
+COST-08.b,COST-08,D2,가격/수율 변경 재계산·현재 결과 게시,"COST-08.a, COST-07, COST-05.a",백엔드/도메인,L,기획됨,일관된 입력 manifest/hash와 원천 버전으로 결과를 고정한다.,계산 중 변경된 입력의 결과는 현재로 게시하지 않고 직전 성공값·갱신 상태를 표시한다.,GET POST /api/costing/cost-policies
+COST-09,COST-09,D2,원가 현황·재료 영향·누락 확인함,"COST-08.b, COST-07",프론트/백엔드,M,기획됨,미완성 결과와 부분 확인 금액이 전체 원가에 섞이지 않는다.,해당 구성 전체를 읽을 수 없는 역할에 합계·차액·영향 금액을 노출하지 않는다.,GET /api/costing/dashboard; GET /api/costing/item-impact
+COST-10,COST-10,D2,증빙→재료 단가→메뉴 영향→재고 연결,"PROC-04, INV-04.a, COST-09",프론트/백엔드,M,기획됨,사용자가 같은 근거에서 가격 상태와 실제 수령 상태를 구분해 추적한다.,원본 조회는 cost.source.view와 해당 문서 범위를 별도로 검사한다.,GET /api/costing/history
+COST-11,COST-11,D2,대표 메뉴 원가 UAT·금액 없는 매뉴얼,"COST-09, COST-10, COST-06",QA/매장 운영,M,기획됨,대표 레시피·매입 규격을 실제 담당자 계산과 대사하고 미확인을 설명한다.,일반 직원의 매뉴얼 조회에서 단가·원가·매출·계산 원천이 빠진다.,GET /api/costing/manual
+INV-06,INV-06,D2,실제 프렙 생산·재고 경계·실패 롤백,"INV-04.a, COST-06, COST-03.b, INV-05.b, INV-04.b",백엔드/프론트,L,기획됨,실제 투입 감소와 완성품 입고를 한 번에 반영하며 합산 부족은 전체 롤백한다.,소모 경계와 이미 사용한 생산 결과의 정정 규칙을 검증한다.,POST /api/costing/stock-production
+COST-12,COST-12,D3,POS 원천 정규화·옵션/세트 매핑,"COST-07, PROC-04, COST-08.a",백엔드/연동,L,기획됨,실제 주문/행/옵션/개정 ID와 세트 부모/자식 수량 의미를 샘플로 고정한다.,실제 안정 식별자가 없으면 자동 차감 활성화를 막고 미연결 비중을 표시한다.,GET POST PATCH /api/costing/pos-mappings
+INV-07,INV-07,D3,판매→고정 레시피→소모 manifest,"COST-12, COST-03.b, INV-06",도메인/백엔드,L,기획됨,재고형 경계에서 멈추고 가상형을 전개한 뒤 같은 bucket의 필요량을 합산한다.,원천 개정의 전/후 차이를 대사하고 매핑·단위 누락을 대기 상태로 남긴다.,
+INV-08.a,INV-08,D3,판매 소모 작업·중복/부족 처리,"INV-07, INV-06, COST-08.a, INV-02.b",백엔드,L,기획됨,원천 재수집·worker 재시도가 소모를 중복 게시하지 않는다.,확실한 사용 사실의 부족은 추적 가능한 미배정 음수로 남기며 수량을0으로 자르지 않는다.,
+INV-08.b,INV-08,D3,POS 취소·금융 환불·실물 반환 정정,"INV-08.a, INV-04.b",백엔드/QA,L,기획됨,조리 전/후 취소와 금융 환불을 구분하고 실제 반환만 held로 격리한다.,순서 역전·부분 취소·이미 소모한 프렙·전량 반전 중복을 검증한다.,POST /api/costing/stock-return-customer
+INV-09.b,INV-09,D3,POS/공급처 지연·마감·실사 소급 대사,"INV-08.b, INV-09.a",DB/백엔드,L,기획됨,실사 전 사용/입고가 늦게 도착한 경우 실측 포함분을 재가산하지 않는다.,마감 이전 원본을 변경하지 않고 현재 기간 정정과 근거를 연결한다.,
+INV-10.b,INV-10,D3,생산/POS 반영 상태·지연 확인함·알림,"INV-10.a, INV-06, INV-08.b, INV-09.b",프론트/QA,M,기획됨,처리 완료 시각·원천 관측 시각·미매핑/실패/음수/기한 알림을 구분한다.,동기화 조회 성공만으로 실제 소모 반영 완료를 표시하지 않는다.,
+INV-12.b,INV-12,D3,G2 통합 파일럿·출시/복구 판정,"INV-10.b, COST-11, INV-12.a",QA/매장 운영,L,기획됨,입고→생산→판매→환불/폐기→실사→정정을 실제 시나리오로 완주한다.,역할별 데이터 보호·잔액 재생성·자동 처리 중지·재처리 절차를 검증한다.,
+PROC-06,PROC-06,D4,공급처 계약·실제 구매자 API·권한 확인,"PROC-01, COST-02.b",기획/연동,M,기획됨,업체명·공식 문서·구매자 범위·원천 ID·개정/페이지/호출 제한을 실제로 확인한다.,상품 검색 API만 있는 경우 실제 매입/수령 연결 가능으로 판정하지 않는다.,GET POST DELETE /api/costing/supplier-connections
+PROC-07,PROC-07,D4,승인된 공급처 한 곳 읽기 어댑터,"PROC-06, PROC-04, COST-08.a, INV-12.a",백엔드/연동,L,기획됨,인증·커서·재시도·부분 실패·원천 개정을 공통 source DTO에 정규화한다.,외부 발주·결제 쓰기를 추가하지 않는다.,POST /api/costing/supplier-sync
+INV-11,INV-11,D4,공급처 자료→대사→실제 수령 연결,"PROC-07, INV-04.b, INV-09.a",백엔드/연동,L,기획됨,동일 납품의 API/사진을 한 수령 사건에 연결하고 부분 납품을 분리한다.,주문/출고 조회만 가능한 API가 실제 입고를 자동 확정하지 않는다.,
+PROC-08,PROC-08,D4,자동화 정책 버전·한도·예외 처리,"INV-11, PROC-05, COST-08.b, INV-12.b",백엔드/QA,L,기획됨,별도 승인·유효기간·범위·금액/수량 한도를 가진 정책 버전을 검토/구현한다.,가격 자동 확인과 물리 수령 자동 확인을 별도 허용하며 불완전 자료는 중단한다.,GET POST /api/costing/supplier-automation-policy
+INV-12.c,INV-12,D4,G3 공급처 재수집·정정 파일럿,"PROC-08, INV-11, INV-12.b",QA/매장 운영,M,기획됨,수정/반품/부분 납품/중복 원천/접근 철회 후 재시도까지 실제 자료로 검증한다.,API 미승인 업체는 기존 수기/증빙 경로를 유지한다.,
+COST-13,COST-13,D5,판매 시점 원가·이론 사용량 분석,"COST-12, INV-08.b, COST-08.b",백엔드/프론트,L,기획됨,시점별 snapshot과 미연결 비중을 표시하고 과거 계산을 현재 단가로 덮어쓰지 않는다.,이론 사용량·장부 사용량·실사 차이를 구분한다.,GET /api/costing/sales-analysis
+COST-14,COST-14,D5,매뉴얼/원가 내보내기·고급 메뉴 분석,"COST-13, COST-11, INV-10.b",프론트/백엔드,M,기획됨,내보내기 권한과 모든 구성 범위를 재검증하며 원가 없는 출력도 지원한다.,재고 환산액을 확정 회계 원가나 기존 영업이익에 자동 합산하지 않는다.,POST /api/costing/export

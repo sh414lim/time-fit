@@ -1,0 +1,79 @@
+{
+  "asOf": "2026-12-07",
+  "projectRef": "xzcvgxnhospcedeebnsf",
+  "targetAuthorizedByUser": true,
+  "ddlDryRun": [
+    {
+      "reviewed_food_tables": 44
+    }
+  ],
+  "runtimeDryRun": [
+    {
+      "assertions_passed": 39,
+      "checks": [
+        "44 food tables",
+        "all tables enable RLS",
+        "anon cannot call read RPC",
+        "authenticated has no raw SELECT",
+        "authenticated internal write is denied",
+        "authenticated raw price SELECT is denied",
+        "authenticated role can invoke safe read",
+        "balance cache equals posted ledger",
+        "command receipt actor must match actual auth identity",
+        "command receipt is immutable",
+        "command result cannot reference another tenant",
+        "confirmed received quantity immutable",
+        "confirmed zero differs from unknown opening",
+        "count difference preserves later consumption: 10-4-1=5",
+        "employee cannot query another location",
+        "employee cannot query another tenant",
+        "employee sees assigned location only",
+        "expired stock remains physically present but unusable",
+        "held plus expired exclusion counts union once",
+        "historical base unit immutable",
+        "missing module configuration is disabled",
+        "missing user rejected",
+        "module settings requires authenticated identity",
+        "opening includes receipt without double addition",
+        "posted header immutable",
+        "posted lines immutable",
+        "preserve old permission and accept new one",
+        "price and evidence never add stock",
+        "published components immutable",
+        "published recipe immutable",
+        "quantity response has no cost or evidence fields",
+        "receipt before opening leaves book unknown",
+        "receipt retry posts once",
+        "reject changed request hash",
+        "reject cross-organization item reference",
+        "reject NaN quantity",
+        "service cannot call internal posting",
+        "suspended account cannot query module settings",
+        "suspended linked manager cannot use legacy admin bypass"
+      ]
+    }
+  ],
+  "rollback": true,
+  "permanentMigration": {
+    "status": "deferred_by_user",
+    "name": "costing_inventory_foundation",
+    "path": "supabase/design/costing_inventory/pending_migrations/20261207100425_costing_inventory_foundation.sql",
+    "sha256": "023338ffa87f49821920a5fa6e33950f21fd6cf4df3ab641b5918e6fd2dc6f61",
+    "autoApplyPath": false
+  },
+  "jwtSignatureVerified": false,
+  "postgrestVerified": false,
+  "concurrencyVerified": false,
+  "uiLiveDataVerified": false,
+  "cleanMainTests": {
+    "passed": 106,
+    "failed": 0,
+    "scope": "costing domain/read APIs/router plus existing card and receipt regression"
+  },
+  "cleanMainBuild": {
+    "result": "passed",
+    "node": "22.13.1",
+    "dependencyLockChanged": false,
+    "warnings": "Existing main CSS autoprefixer warnings and nested-checkout workspace-root detection"
+  }
+}

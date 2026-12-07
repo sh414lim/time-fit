@@ -1,0 +1,13 @@
+\set ON_ERROR_STOP on
+-- Connect to an EMPTY database named timefit_food_review_<suffix> first.
+\ir 000_disposable_fixture.sql
+\ir ../../../supabase/design/costing_inventory/001_catalog.sql
+\ir ../../../supabase/design/costing_inventory/002_procurement.sql
+\ir ../../../supabase/design/costing_inventory/003_recipes_and_costs.sql
+\ir ../../../supabase/design/costing_inventory/004_inventory.sql
+\ir ../../../supabase/design/costing_inventory/005_invariants.sql
+\ir ../../../supabase/design/costing_inventory/006_stock_transactions.sql
+\ir ../../../supabase/design/costing_inventory/007_safe_reads.sql
+\ir ../../../supabase/design/costing_inventory/008_foreign_key_indexes.sql
+\ir ../../../supabase/design/costing_inventory/009_platform_foundations.sql
+\ir 010_contract_assertions.sql

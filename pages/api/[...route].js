@@ -2,8 +2,9 @@ import { cardRoutes } from '../../server/routes/cards.js';
 import { financeRoutes } from '../../server/routes/finance.js';
 import { operationRoutes } from '../../server/routes/operations.js';
 import { salesRoutes } from '../../server/routes/sales.js';
+import { costingRoutes } from '../../server/routes/costing.js';
 
-const groups = [salesRoutes, financeRoutes, cardRoutes, operationRoutes];
+const groups = [salesRoutes, financeRoutes, cardRoutes, operationRoutes, costingRoutes];
 export const config = { maxDuration: 300 };
 export const handlers = Object.freeze(Object.assign(Object.create(null), ...groups));
 

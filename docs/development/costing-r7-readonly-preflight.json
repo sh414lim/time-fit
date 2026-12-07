@@ -1,0 +1,410 @@
+{
+  "asOf": "2026-12-07",
+  "scope": "read_only_reference_metadata",
+  "projectName": "timefit",
+  "projectRef": "xzcvgxnhospcedeebnsf",
+  "schemaModified": false,
+  "businessRowsRead": false,
+  "serverVersion": "17.6",
+  "legacyTables": [
+    {
+      "name": "timefit_user_cost_centers",
+      "columns": [
+        "id",
+        "organization_id",
+        "parent_id",
+        "center_type",
+        "name",
+        "code",
+        "staff_category_id",
+        "status",
+        "sort_order",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    {
+      "name": "timefit_user_expenses",
+      "columns": [
+        "id",
+        "organization_id",
+        "ledger_entry_id",
+        "transaction_date",
+        "supply_amount",
+        "vat_amount",
+        "total_amount",
+        "currency",
+        "merchant_name",
+        "merchant_business_number",
+        "category",
+        "reason",
+        "staff_id",
+        "status",
+        "source_confidence",
+        "confirmed_by",
+        "confirmed_at",
+        "created_by",
+        "created_at",
+        "updated_at",
+        "classification_rule_id"
+      ]
+    },
+    {
+      "name": "timefit_user_finance_documents",
+      "columns": [
+        "id",
+        "organization_id",
+        "document_type",
+        "title",
+        "file_name",
+        "storage_path",
+        "mime_type",
+        "file_size",
+        "document_date",
+        "memo",
+        "uploaded_by",
+        "created_at",
+        "processing_status",
+        "extracted_data",
+        "ocr_text",
+        "processing_error",
+        "processed_at",
+        "content_sha256",
+        "receipt_fingerprint",
+        "duplicate_of_document_id",
+        "submitted_by_staff_id",
+        "submission_reason",
+        "cost_center_id",
+        "payment_method",
+        "review_status",
+        "submitted_at",
+        "submitter_confirmed_at",
+        "change_requested_at",
+        "change_request_reason",
+        "reviewed_by",
+        "reviewed_at",
+        "page_count",
+        "capture_metadata",
+        "storage_provider",
+        "external_file_id",
+        "external_url"
+      ]
+    },
+    {
+      "name": "timefit_user_management_accounts",
+      "columns": [
+        "id",
+        "organization_id",
+        "user_id",
+        "staff_id",
+        "login_id",
+        "role_code",
+        "status",
+        "force_password_change",
+        "created_by",
+        "created_at",
+        "updated_at",
+        "account_origin"
+      ]
+    },
+    {
+      "name": "timefit_user_management_cost_center_scopes",
+      "columns": [
+        "management_account_id",
+        "cost_center_id"
+      ]
+    },
+    {
+      "name": "timefit_user_management_permissions",
+      "columns": [
+        "management_account_id",
+        "permission_code",
+        "allowed"
+      ]
+    },
+    {
+      "name": "timefit_user_memberships",
+      "columns": [
+        "organization_id",
+        "user_id",
+        "role",
+        "joined_at"
+      ]
+    },
+    {
+      "name": "timefit_user_organizations",
+      "columns": [
+        "id",
+        "name",
+        "owner_id",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    {
+      "name": "timefit_user_receipt_extractions",
+      "columns": [
+        "id",
+        "organization_id",
+        "document_id",
+        "processing_run_id",
+        "raw_text",
+        "normalized_header",
+        "field_confidence",
+        "validation_result",
+        "provider",
+        "model",
+        "extractor_version",
+        "created_at"
+      ]
+    },
+    {
+      "name": "timefit_user_receipt_line_items",
+      "columns": [
+        "id",
+        "organization_id",
+        "document_id",
+        "expense_id",
+        "extraction_id",
+        "line_number",
+        "raw_text",
+        "item_name_raw",
+        "item_name_normalized",
+        "quantity",
+        "unit",
+        "unit_price",
+        "discount_amount",
+        "line_amount",
+        "tax_type",
+        "expense_category",
+        "cost_center_id",
+        "confidence",
+        "corrected_by",
+        "corrected_at",
+        "created_at",
+        "updated_at"
+      ]
+    }
+  ],
+  "parentConstraints": [
+    {
+      "name": "timefit_finance_documents_storage_location_check",
+      "table": "timefit_user_finance_documents",
+      "definition": "CHECK ((((storage_provider = 'supabase'::text) AND (storage_path IS NOT NULL)) OR ((storage_provider = 'google_drive'::text) AND (NULLIF(TRIM(BOTH FROM external_file_id), ''::text) IS NOT NULL) AND (NULLIF(TRIM(BOTH FROM external_url), ''::text) IS NOT NULL))))"
+    },
+    {
+      "name": "timefit_finance_documents_storage_provider_check",
+      "table": "timefit_user_finance_documents",
+      "definition": "CHECK ((storage_provider = ANY (ARRAY['supabase'::text, 'google_drive'::text])))"
+    },
+    {
+      "name": "timefit_user_finance_documents_document_type_check",
+      "table": "timefit_user_finance_documents",
+      "definition": "CHECK ((document_type = ANY (ARRAY['receipt'::text, 'tax_invoice'::text, 'sales_slip'::text, 'other'::text])))"
+    },
+    {
+      "name": "timefit_user_finance_documents_file_size_check",
+      "table": "timefit_user_finance_documents",
+      "definition": "CHECK ((file_size >= 0))"
+    },
+    {
+      "name": "timefit_user_finance_documents_page_count_check",
+      "table": "timefit_user_finance_documents",
+      "definition": "CHECK (((page_count >= 1) AND (page_count <= 20)))"
+    },
+    {
+      "name": "timefit_user_finance_documents_payment_method_check",
+      "table": "timefit_user_finance_documents",
+      "definition": "CHECK (((payment_method IS NULL) OR (payment_method = ANY (ARRAY['corporate_card'::text, 'personal_card'::text, 'cash'::text, 'bank_transfer'::text, 'other'::text]))))"
+    },
+    {
+      "name": "timefit_user_finance_documents_pkey",
+      "table": "timefit_user_finance_documents",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "timefit_user_finance_documents_processing_status_check",
+      "table": "timefit_user_finance_documents",
+      "definition": "CHECK ((processing_status = ANY (ARRAY['uploaded'::text, 'queued'::text, 'processing'::text, 'ready'::text, 'failed'::text])))"
+    },
+    {
+      "name": "timefit_user_finance_documents_review_status_check",
+      "table": "timefit_user_finance_documents",
+      "definition": "CHECK ((review_status = ANY (ARRAY['draft'::text, 'submitted'::text, 'submitter_review'::text, 'manager_review'::text, 'change_requested'::text, 'resubmitted'::text, 'approved'::text, 'rejected'::text, 'withdrawn'::text])))"
+    },
+    {
+      "name": "timefit_user_finance_documents_storage_path_key",
+      "table": "timefit_user_finance_documents",
+      "definition": "UNIQUE (storage_path)"
+    },
+    {
+      "name": "timefit_user_management_accounts_account_origin_check",
+      "table": "timefit_user_management_accounts",
+      "definition": "CHECK ((account_origin = ANY (ARRAY['standalone'::text, 'linked_employee'::text])))"
+    },
+    {
+      "name": "timefit_user_management_accounts_organization_id_login_id_key",
+      "table": "timefit_user_management_accounts",
+      "definition": "UNIQUE (organization_id, login_id)"
+    },
+    {
+      "name": "timefit_user_management_accounts_organization_id_user_id_key",
+      "table": "timefit_user_management_accounts",
+      "definition": "UNIQUE (organization_id, user_id)"
+    },
+    {
+      "name": "timefit_user_management_accounts_pkey",
+      "table": "timefit_user_management_accounts",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "timefit_user_management_accounts_role_code_check",
+      "table": "timefit_user_management_accounts",
+      "definition": "CHECK ((role_code = ANY (ARRAY['manager'::text, 'executive_chef'::text])))"
+    },
+    {
+      "name": "timefit_user_management_accounts_status_check",
+      "table": "timefit_user_management_accounts",
+      "definition": "CHECK ((status = ANY (ARRAY['active'::text, 'suspended'::text])))"
+    },
+    {
+      "name": "timefit_user_management_permissions_code_check",
+      "table": "timefit_user_management_permissions",
+      "definition": "CHECK ((permission_code = ANY (ARRAY['dashboard.view'::text, 'attendance.view'::text, 'attendance.manage'::text, 'attendance.review_correction'::text, 'schedule.view'::text, 'schedule.manage'::text, 'schedule.approve'::text, 'leave.view'::text, 'leave.review'::text, 'payroll.view'::text, 'payroll.manage'::text, 'employee.view'::text, 'employee.manage'::text, 'employee.compensation.view'::text, 'employee.compensation.manage'::text, 'sales.view'::text, 'sales.sync'::text, 'settings.manage'::text, 'finance.view'::text, 'expense.manage'::text, 'expense.receipt.review'::text, 'expense.card.manage'::text, 'expense.closeout.manage'::text, 'expense.export'::text])))"
+    },
+    {
+      "name": "timefit_user_management_permissions_pkey",
+      "table": "timefit_user_management_permissions",
+      "definition": "PRIMARY KEY (management_account_id, permission_code)"
+    },
+    {
+      "name": "timefit_expenses_single_amount_guard",
+      "table": "timefit_user_expenses",
+      "definition": "CHECK (((total_amount >= 0) AND (total_amount <= 1000000000))) NOT VALID"
+    },
+    {
+      "name": "timefit_user_expenses_check",
+      "table": "timefit_user_expenses",
+      "definition": "CHECK (((supply_amount IS NULL) OR (vat_amount IS NULL) OR ((supply_amount + vat_amount) = total_amount)))"
+    },
+    {
+      "name": "timefit_user_expenses_organization_id_ledger_entry_id_key",
+      "table": "timefit_user_expenses",
+      "definition": "UNIQUE (organization_id, ledger_entry_id)"
+    },
+    {
+      "name": "timefit_user_expenses_pkey",
+      "table": "timefit_user_expenses",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "timefit_user_expenses_status_check",
+      "table": "timefit_user_expenses",
+      "definition": "CHECK ((status = ANY (ARRAY['draft'::text, 'review_required'::text, 'confirmed'::text, 'excluded'::text, 'adjusted'::text])))"
+    },
+    {
+      "name": "timefit_user_expenses_supply_amount_check",
+      "table": "timefit_user_expenses",
+      "definition": "CHECK (((supply_amount IS NULL) OR (supply_amount >= 0)))"
+    },
+    {
+      "name": "timefit_user_expenses_total_amount_check",
+      "table": "timefit_user_expenses",
+      "definition": "CHECK ((total_amount >= 0))"
+    },
+    {
+      "name": "timefit_user_expenses_vat_amount_check",
+      "table": "timefit_user_expenses",
+      "definition": "CHECK (((vat_amount IS NULL) OR (vat_amount >= 0)))"
+    },
+    {
+      "name": "timefit_user_receipt_extractions_pkey",
+      "table": "timefit_user_receipt_extractions",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "timefit_user_receipt_extractions_processing_run_id_key",
+      "table": "timefit_user_receipt_extractions",
+      "definition": "UNIQUE (processing_run_id)"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_confidence_check",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "CHECK (((confidence IS NULL) OR ((confidence >= (0)::numeric) AND (confidence <= (1)::numeric))))"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_discount_amount_check",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "CHECK ((discount_amount >= 0))"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_extraction_id_line_number_key",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "UNIQUE (extraction_id, line_number)"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_line_amount_check",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "CHECK (((line_amount IS NULL) OR (line_amount >= 0)))"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_line_number_check",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "CHECK (((line_number >= 1) AND (line_number <= 200)))"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_pkey",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_quantity_check",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "CHECK (((quantity IS NULL) OR (quantity >= (0)::numeric)))"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_tax_type_check",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "CHECK ((tax_type = ANY (ARRAY['taxable'::text, 'tax_free'::text, 'unknown'::text])))"
+    },
+    {
+      "name": "timefit_user_receipt_line_items_unit_price_check",
+      "table": "timefit_user_receipt_line_items",
+      "definition": "CHECK (((unit_price IS NULL) OR (unit_price >= 0)))"
+    }
+  ],
+  "additionalParentKeys": [
+    {
+      "parent": "timefit_user_memberships",
+      "conname": "timefit_user_memberships_pkey",
+      "definition": "PRIMARY KEY (organization_id, user_id)"
+    },
+    {
+      "parent": "timefit_user_cost_centers",
+      "conname": "timefit_user_cost_centers_id_organization_id_key",
+      "definition": "UNIQUE (id, organization_id)"
+    },
+    {
+      "parent": "timefit_user_cost_centers",
+      "conname": "timefit_user_cost_centers_pkey",
+      "definition": "PRIMARY KEY (id)"
+    }
+  ],
+  "roles": [
+    {
+      "name": "authenticated",
+      "bypassRls": false
+    },
+    {
+      "name": "anon",
+      "bypassRls": false
+    },
+    {
+      "name": "service_role",
+      "bypassRls": true
+    }
+  ],
+  "existingFoodTables": [],
+  "isolatedDevelopmentTargetConfirmed": false,
+  "nativeDdlOrRlsExecution": "not_run"
+}

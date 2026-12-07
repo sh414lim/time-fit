@@ -1,0 +1,2002 @@
+{
+  "schemaVersion": 1,
+  "version": "R6",
+  "asOf": "2026-12-07",
+  "mode": "implementation_tracking",
+  "references": [
+    "docs/157-menu-costing-technical-spec-and-backlog-2026-12-06.md",
+    "docs/158-timefit-procurement-cost-integration-review-r2-2026-12-07.md",
+    "docs/159-timefit-menu-cost-procurement-inventory-final-design-r3-2026-12-07.md",
+    "docs/160-timefit-cost-inventory-code-design-and-ui-review-r4-2026-12-07.md",
+    "docs/161-timefit-cost-inventory-database-design-r5-2026-12-07.md"
+  ],
+  "phases": [
+    {
+      "id": "D0",
+      "gate": "G0",
+      "title": "계약·DB 검증·인증 기반",
+      "outcome": "검토 DB 실행, 조직/역할/작업자 경계, 정밀 수량·금액 계약"
+    },
+    {
+      "id": "D1",
+      "gate": "G1",
+      "title": "영수증·수기 재고 파일럿",
+      "outcome": "재료→기초 실사→실제 입고→사용/폐기/이동→현재고→기본 정정"
+    },
+    {
+      "id": "D2",
+      "gate": "G2 준비",
+      "title": "메뉴 원가·프렙 생산",
+      "outcome": "실제 단가→발행 레시피→메뉴 원가→실제 생산. G2 출시는 D3 완료 후"
+    },
+    {
+      "id": "D3",
+      "gate": "G2",
+      "title": "POS·정기 실사 통합",
+      "outcome": "판매 소모·취소/환불·늦은 원천 대사·통합 사용자 검증"
+    },
+    {
+      "id": "D4",
+      "gate": "G3",
+      "title": "검증된 공급처 API",
+      "outcome": "승인된 구매자 읽기 API 한 곳→수집/대사→허용 패턴 자동화"
+    },
+    {
+      "id": "D5",
+      "gate": "G4 일부",
+      "title": "판매 분석·내보내기",
+      "outcome": "판매 시점 원가·조리 매뉴얼·분석. 회계 평가/자동 발주는 별도 후속 범위"
+    }
+  ],
+  "epics": [
+    {
+      "id": "COST-01",
+      "title": "단위·AP/EP·원가 정책·정밀도 계약",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-02",
+      "title": "DB·RLS·권한·감사·revision",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-03",
+      "title": "프렙·메뉴·고정 세트 계산 엔진",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-04",
+      "title": "재료·SKU·CSV 가져오기",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-05",
+      "title": "매입·수기 기준단가·취소/반품",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-06",
+      "title": "프렙 작성·발행·산출량",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-07",
+      "title": "메뉴·세트·채널·시뮬레이션",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-08",
+      "title": "outbox·작업자·계산 현재 포인터",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-09",
+      "title": "원가 현황·영향 역추적·확인함",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-10",
+      "title": "증빙·매입·원가·재고 화면 연결",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-11",
+      "title": "원가 UAT·매뉴얼 기본 조회",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-12",
+      "title": "POS 정규화·메뉴/옵션/세트 매핑",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-13",
+      "title": "판매 시점 원가·이론 사용량",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-14",
+      "title": "매뉴얼 내보내기·메뉴 분석",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "COST-15",
+      "title": "재고 통합 상위 묶음",
+      "kind": "aggregate",
+      "status": "planned",
+      "children": [
+        "INV-01",
+        "INV-02",
+        "INV-03",
+        "INV-04",
+        "INV-05",
+        "INV-06",
+        "INV-07",
+        "INV-08",
+        "INV-09",
+        "INV-10",
+        "INV-11",
+        "INV-12"
+      ]
+    },
+    {
+      "id": "PROC-01",
+      "title": "기존 TimeFit 화면·권한·원천 연결 계약",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "PROC-02",
+      "title": "AX 추출·단위·규격·할인·세금 보존",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "PROC-03",
+      "title": "사진·PDF·CSV/엑셀 입력",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "PROC-04",
+      "title": "SKU 연결·다중 원천 대사·정정",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "PROC-05",
+      "title": "지출 N:N·월말/분할 결제 대사",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "PROC-06",
+      "title": "발주처 capabilities·권한 확인",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "PROC-07",
+      "title": "검증된 공급처 1곳 어댑터",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "PROC-08",
+      "title": "허용 패턴 자동 확정·예외함",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-01",
+      "title": "재고 단위·원천·기준 시각·소모 방식 계약",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-02",
+      "title": "위치·정책·로트·원장·권한 DB",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-03",
+      "title": "기초 실사·시작 경계·현재고 조회",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-04",
+      "title": "매입→실제 입고·공급처 반품",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-05",
+      "title": "폐기·사용·이동·기본 정정",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-06",
+      "title": "프렙 생산·재고형/가상형 경계",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-07",
+      "title": "판매 소모 manifest·레시피 연결",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-08",
+      "title": "판매 소모 작업·취소/반환 정정",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-09",
+      "title": "정기 실사·동시 변동·소급 대사",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-10",
+      "title": "현재고·기한·부족·근거 화면",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-11",
+      "title": "공급처 수집→재고 연결",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    },
+    {
+      "id": "INV-12",
+      "title": "실매장 파일럿·운영 검증",
+      "kind": "execution",
+      "status": "planned",
+      "children": []
+    }
+  ],
+  "workItems": [
+    {
+      "id": "PROC-01",
+      "epic": "PROC-01",
+      "stage": "D0",
+      "title": "기존 메뉴 진입·부서/위치·재무 경계 고정",
+      "dependsOn": [],
+      "ownerRole": "기획/백엔드",
+      "relativeSize": "S",
+      "status": "planned",
+      "acceptance": [
+        "기존 조직·부서·물리 위치의 역할과 기존 페이지 회귀 범위를 문서화한다.",
+        "금액·수령·지출 상태와 권한이 서로 자동 확장되지 않게 계약한다."
+      ]
+    },
+    {
+      "id": "PROC-02",
+      "epic": "PROC-02",
+      "stage": "D0",
+      "title": "원문 보존 추출 DTO·누락 규칙 고정",
+      "dependsOn": [
+        "PROC-01"
+      ],
+      "ownerRole": "백엔드",
+      "relativeSize": "M",
+      "status": "implemented",
+      "acceptance": [
+        "unit, discount, tax, 주문/출고/수령 수량의 의미와 원본 행을 보존한다.",
+        "추출 실패/누락은 NULL 또는 unknown이며 임의 정상값을 채우지 않는다."
+      ],
+      "verificationScope": "unit_contract_only",
+      "evidence": [
+        "shared/costing/sourceContract.js",
+        "shared/costing/README.md",
+        "test/costing-foundation.test.js"
+      ]
+    },
+    {
+      "id": "COST-01",
+      "epic": "COST-01",
+      "stage": "D0",
+      "title": "정밀 계산·입력·검증 자료 고정",
+      "dependsOn": [
+        "PROC-01",
+        "PROC-02"
+      ],
+      "ownerRole": "도메인/QA",
+      "relativeSize": "S",
+      "status": "implemented",
+      "acceptance": [
+        "기준 단위, 수율, 원가 정책과 AP/EP 예제를 golden fixture로 고정한다.",
+        "금액·수량·bigint 버전은 문자열로 전송하고 허용 자릿수를 검사한다."
+      ],
+      "verificationScope": "unit_contract_only",
+      "evidence": [
+        "shared/costing/decimal.js",
+        "test/fixtures/costing/golden-v1.json",
+        "test/costing-foundation.test.js"
+      ]
+    },
+    {
+      "id": "INV-01",
+      "epic": "INV-01",
+      "stage": "D0",
+      "title": "재고 사건·시작 경계·프렙 방식 고정",
+      "dependsOn": [
+        "PROC-01",
+        "PROC-02",
+        "COST-01"
+      ],
+      "ownerRole": "기획/도메인",
+      "relativeSize": "S",
+      "status": "planned",
+      "acceptance": [
+        "가격 확인과 실제 입고를 분리하고 opening unknown/0/negative를 정의한다.",
+        "tracked/virtual 경계, 실사 시점과 늦은 자료 처리 상태를 고정한다."
+      ]
+    },
+    {
+      "id": "COST-02.a",
+      "epic": "COST-02",
+      "stage": "D0",
+      "title": "검토 DB·마이그레이션·module settings/command receipts 보강",
+      "dependsOn": [
+        "COST-01",
+        "INV-01"
+      ],
+      "ownerRole": "DB/백엔드",
+      "relativeSize": "L",
+      "status": "in_progress",
+      "acceptance": [
+        "R5의 SQL을 빈 검토 DB에서 실행하고 기존 부모 키·권한 CHECK와 대조한다.",
+        "module_settings와 command_receipts 보강안을 SQL·기본 거부·복구 절차와 함께 검토한다. 실제 적용은 별도 개발 단계다."
+      ],
+      "verificationScope": "metadata_and_structural_only",
+      "evidence": [
+        "supabase/design/costing_inventory/009_platform_foundations.sql",
+        "docs/development/costing-r7-readonly-preflight.json",
+        "scripts/validate-costing-schema-design.mjs"
+      ]
+    },
+    {
+      "id": "COST-02.b",
+      "epic": "COST-02",
+      "stage": "D0",
+      "title": "사용자·관리자·작업자 인증과 safe DTO",
+      "dependsOn": [
+        "COST-02.a",
+        "PROC-01"
+      ],
+      "ownerRole": "백엔드/QA",
+      "relativeSize": "L",
+      "status": "in_progress",
+      "acceptance": [
+        "owner/legacy manager/연결 관리 계정의 판정을 UI·서버·DB에서 일치시킨다.",
+        "일반 직원·양쪽 위치·타 조직·원본·가격 비노출과 제한 worker RPC를 실제 역할로 검증한다."
+      ],
+      "verificationScope": "unit_and_mock_http_only",
+      "evidence": [
+        "server/domain/costing/auth.js",
+        "server/domain/costing/rpcClient.js",
+        "test/costing-read-api.test.js",
+        "supabase/design/costing_inventory/007_safe_reads.sql"
+      ]
+    },
+    {
+      "id": "INV-02.a",
+      "epic": "INV-02",
+      "stage": "D0",
+      "title": "재고 테이블·키·불변 원장·잔액 재생성 검증",
+      "dependsOn": [
+        "COST-02.a",
+        "INV-01"
+      ],
+      "ownerRole": "DB/QA",
+      "relativeSize": "L",
+      "status": "in_progress",
+      "acceptance": [
+        "R5 원장과 잔액 캐시가 같고 확정 이력 변경·조직 간 FK가 거절된다.",
+        "게시/실사/이동의 다중 연결 경쟁 테스트를 통과한다."
+      ],
+      "verificationScope": "structural_only",
+      "evidence": [
+        "supabase/design/costing_inventory/009_platform_foundations.sql",
+        "test/sql/costing-inventory/010_contract_assertions.sql"
+      ]
+    },
+    {
+      "id": "INV-02.b",
+      "epic": "INV-02",
+      "stage": "D0",
+      "title": "사용자별 command RPC·원장 게시 경계",
+      "dependsOn": [
+        "INV-02.a",
+        "COST-02.b"
+      ],
+      "ownerRole": "백엔드",
+      "relativeSize": "L",
+      "status": "in_progress",
+      "acceptance": [
+        "공통 키·정규화 hash·대상 revision·원천 binding을 한 트랜잭션에서 검증한다.",
+        "원장·잔액·감사·outbox·command receipt가 함께 commit/rollback된다."
+      ],
+      "verificationScope": "command_contract_only",
+      "evidence": [
+        "server/domain/costing/contracts.js",
+        "supabase/design/costing_inventory/009_platform_foundations.sql"
+      ]
+    },
+    {
+      "id": "COST-03.a",
+      "epic": "COST-03",
+      "stage": "D0",
+      "title": "정밀 수량·단위·AP/EP 공통 엔진",
+      "dependsOn": [
+        "COST-01",
+        "PROC-02"
+      ],
+      "ownerRole": "도메인",
+      "relativeSize": "M",
+      "status": "implemented",
+      "acceptance": [
+        "2kg×6봉×3박스=36000g, EP120g/수율0.8=AP150g을 재현한다.",
+        "밀도·개당 중량 없이 다른 차원을 임의 환산하지 않는다."
+      ],
+      "verificationScope": "unit_contract_only",
+      "evidence": [
+        "shared/costing/unitCost.js",
+        "shared/costing/decimal.js",
+        "test/costing-foundation.test.js"
+      ]
+    },
+    {
+      "id": "COST-08.a",
+      "epic": "COST-08",
+      "stage": "D0",
+      "title": "공통 outbox·worker lease·job 상태 기반",
+      "dependsOn": [
+        "COST-02.b",
+        "INV-02.a"
+      ],
+      "ownerRole": "백엔드",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "외부 호출 동안 DB 잠금을 유지하지 않고 lease 만료 재시도가 같은 사건으로 수렴한다.",
+        "worker 신원·허용 job 종류·lease token을 DB 경계에서 검증하고 사용자 actor를 위조하지 않는다."
+      ]
+    },
+    {
+      "id": "COST-04.a",
+      "epic": "COST-04",
+      "stage": "D1",
+      "title": "재료·공급처·SKU·수율 등록",
+      "dependsOn": [
+        "COST-02.b",
+        "COST-03.a"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "가격 없는 품목과 포장 규격을 등록·조회하며 과거 규격은 보존한다.",
+        "기본 품목 등록이 전체 레시피 엔진 완성을 기다리지 않는다."
+      ]
+    },
+    {
+      "id": "INV-03.a",
+      "epic": "INV-03",
+      "stage": "D1",
+      "title": "위치·정책·기초 실사 작성/제출/적용",
+      "dependsOn": [
+        "INV-02.b",
+        "COST-04.a"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "이미 기록한 입고를 실사에 다시 가산하지 않으며 빈 입력과 0을 구분한다.",
+        "실사자·제출자·적용자와 기준 시각/sequence를 보존한다."
+      ]
+    },
+    {
+      "id": "INV-03.b",
+      "epic": "INV-03",
+      "stage": "D1",
+      "title": "수량 전용 조회·상세 이력·오류 상태",
+      "dependsOn": [
+        "INV-03.a"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "M",
+      "status": "in_progress",
+      "acceptance": [
+        "허용 위치별 수량, 마지막 실사, missingLocations, watermarks와 revision을 반환한다.",
+        "원가 열 없이 unknown·음수·부분 범위·조회 실패를 구분한다."
+      ],
+      "verificationScope": "mock_http_only",
+      "evidence": [
+        "server/api/costing-stock-summary.js",
+        "server/api/_costing-reads.js",
+        "server/domain/costing/readModels.js",
+        "test/costing-read-api.test.js"
+      ]
+    },
+    {
+      "id": "COST-05.a",
+      "epic": "COST-05",
+      "stage": "D1",
+      "title": "매입 초안·수기 기준단가·가격 확정",
+      "dependsOn": [
+        "COST-04.a",
+        "COST-02.b"
+      ],
+      "ownerRole": "백엔드/도메인",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "단가=해당 금액의 가격 기준 AP수량이며 단가 미확인과 무상 0이 구분된다.",
+        "가격 확정이 재고를 증가시키거나 지출을 추가 생성하지 않는다."
+      ]
+    },
+    {
+      "id": "PROC-03.a",
+      "epic": "PROC-03",
+      "stage": "D1",
+      "title": "기존 사진/PDF 증빙·추출→원천 수집함",
+      "dependsOn": [
+        "PROC-02",
+        "COST-08.a",
+        "COST-02.b"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "기존 document/extraction/line을 재사용하고 원문·추출 개정을 추적한다.",
+        "추출은 후보만 만들고 사용자 수령 확인 없이 입고하지 않는다."
+      ]
+    },
+    {
+      "id": "PROC-04",
+      "epic": "PROC-04",
+      "stage": "D1",
+      "title": "SKU 매핑·공통 매입·중복/충돌 대사",
+      "dependsOn": [
+        "PROC-03.a",
+        "COST-04.a",
+        "COST-05.a"
+      ],
+      "ownerRole": "백엔드/도메인",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "같은 납품의 사진/API/청구서는 하나의 거래/수령 사건에 근거로 연결한다.",
+        "확실한 식별자가 없는 중복은 후보로 남기며 서로 다른 부분 납품은 병합하지 않는다."
+      ]
+    },
+    {
+      "id": "PROC-05",
+      "epic": "PROC-05",
+      "stage": "D1",
+      "title": "매입↔지출 N:N 대사",
+      "dependsOn": [
+        "PROC-04",
+        "COST-05.a"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "합산/분할 결제의 통화·배분 한도를 검사하고 기존 지출을 중복 생성하지 않는다.",
+        "원가 권한만으로 원본 지출 전체를 읽거나 수정하지 못한다."
+      ]
+    },
+    {
+      "id": "INV-04.a",
+      "epic": "INV-04",
+      "stage": "D1",
+      "title": "수량 전용 수령 초안·실제 입고",
+      "dependsOn": [
+        "INV-03.a",
+        "COST-05.a",
+        "PROC-04"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "수령한 위치/로트/양만 증가하고 가격 미확인도 수량 기록이 가능하다.",
+        "서로 다른 요청 키로 같은 수령 사건을 보내도 한 번만 게시된다."
+      ]
+    },
+    {
+      "id": "INV-05.a",
+      "epic": "INV-05",
+      "stage": "D1",
+      "title": "직원식·수기 사용·폐기",
+      "dependsOn": [
+        "INV-03.a"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "매출 없이 사용/폐기 사건을 남기며 가용량·기초재고·사유를 검사한다.",
+        "보류분 폐기 시 전체와 보류량이 함께 감소하며 중간 실패는 롤백된다."
+      ]
+    },
+    {
+      "id": "INV-05.b",
+      "epic": "INV-05",
+      "stage": "D1",
+      "title": "위치 이동·보류/검수 해제",
+      "dependsOn": [
+        "INV-05.a"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "양쪽 위치 권한과 같은 품목/로트/상태 합계 0을 검사한다.",
+        "보류/기한 제외의 합집합 계산과 물리 수량 보존을 검증한다."
+      ]
+    },
+    {
+      "id": "INV-04.b",
+      "epic": "INV-04",
+      "stage": "D1",
+      "title": "공급처 실물 반품·금융 환불·기본 정정",
+      "dependsOn": [
+        "INV-04.a",
+        "INV-05.b",
+        "PROC-05"
+      ],
+      "ownerRole": "백엔드/QA",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "R5가 거절하는 전용 반품/반전/정정 command를 구현하고 원본 잔여량을 대사한다.",
+        "금융 환불은 수량을 바꾸지 않으며 잘못된 입고의 복구를 G1 전에 검증한다."
+      ]
+    },
+    {
+      "id": "INV-09.a",
+      "epic": "INV-09",
+      "stage": "D1",
+      "title": "수기 입출고와 정기 실사의 동시성",
+      "dependsOn": [
+        "INV-04.b",
+        "INV-05.b"
+      ],
+      "ownerRole": "DB/백엔드",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "장부10, 실측9, 이후사용4의 결과가5이며 늦은 실사 이전 자료는 대사 대기한다.",
+        "동일 시각으로 대사할 수 없는 관측은 별도 헤더로 분리한다."
+      ]
+    },
+    {
+      "id": "PROC-03.b",
+      "epic": "PROC-03",
+      "stage": "D1",
+      "title": "CSV/XLSX 읽기·검증 미리보기",
+      "dependsOn": [
+        "PROC-03.a",
+        "PROC-04"
+      ],
+      "ownerRole": "백엔드",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "형식·단위·행 오류를 반환하고 파일 미리보기만으로 매입/재고를 확정하지 않는다.",
+        "허용 파일·용량·행 수 제한과 수식/외부 링크 미실행 규칙을 정한다."
+      ]
+    },
+    {
+      "id": "COST-04.b",
+      "epic": "COST-04",
+      "stage": "D1",
+      "title": "재료/SKU 가져오기 확정·오류 복구",
+      "dependsOn": [
+        "COST-04.a",
+        "PROC-03.b"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "미리보기의 원본 hash/매핑/revision이 바뀌면 다시 검토하고 부분 실패를 표시한다.",
+        "중복 확정은 같은 결과이며 다른 입력은409로 반환한다."
+      ]
+    },
+    {
+      "id": "INV-10.a",
+      "epic": "INV-10",
+      "stage": "D1",
+      "title": "실데이터 재고·입고·확인함 화면",
+      "dependsOn": [
+        "INV-03.b",
+        "INV-04.a",
+        "INV-05.b",
+        "INV-09.a"
+      ],
+      "ownerRole": "프론트/QA",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "기존 시안의 금액 숨김을 실제 API 필드 보호로 연결하고 가상 자료 표시를 해제할 조건을 명확히 한다.",
+        "모바일·빈 상태·오류·초안 유지·충돌 후 재확인을 실제 브라우저에서 검증한다."
+      ]
+    },
+    {
+      "id": "INV-12.a",
+      "epic": "INV-12",
+      "stage": "D1",
+      "title": "G1 재고장부 파일럿·복구 훈련",
+      "dependsOn": [
+        "INV-10.a",
+        "INV-04.b",
+        "PROC-05",
+        "COST-04.b"
+      ],
+      "ownerRole": "QA/매장 운영",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "실물 실사와 대표 입고/사용/폐기/이동/정정을 대조하고 모든 차이를 설명한다.",
+        "POS 자동 차감이 꺼진 범위를 화면과 운영 절차에 표시한다."
+      ]
+    },
+    {
+      "id": "COST-03.b",
+      "epic": "COST-03",
+      "stage": "D2",
+      "title": "중첩 레시피·원가·누락·순환 엔진",
+      "dependsOn": [
+        "COST-03.a",
+        "COST-04.a",
+        "COST-05.a"
+      ],
+      "ownerRole": "도메인/QA",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "AP/EP, 채널 부자재, 중첩, 반복 재료, 0/미확인/완성량 오류를 golden fixture로 검증한다.",
+        "LLM의 숫자를 원가 계산 결과로 사용하지 않는다."
+      ]
+    },
+    {
+      "id": "COST-06",
+      "epic": "COST-06",
+      "stage": "D2",
+      "title": "프렙 작성·발행·하위 버전 고정",
+      "dependsOn": [
+        "COST-03.b",
+        "COST-04.a",
+        "COST-02.b"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "발행 후 구성 불변·순환/깊이 제한·실제 산출 기준을 검증한다.",
+        "tracked/virtual 전환은 기존 이력·재고를 보존하는 개정으로 처리한다."
+      ]
+    },
+    {
+      "id": "COST-07",
+      "epic": "COST-07",
+      "stage": "D2",
+      "title": "메뉴·고정 세트·채널별 시뮬레이션",
+      "dependsOn": [
+        "COST-05.a",
+        "COST-06"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "판매가·세금 근거·포장비·채널을 나눠 현재 견적과 저장/발행을 구분한다.",
+        "미확인 순판매가나 누락 단가를0으로 표시하지 않는다."
+      ]
+    },
+    {
+      "id": "COST-08.b",
+      "epic": "COST-08",
+      "stage": "D2",
+      "title": "가격/수율 변경 재계산·현재 결과 게시",
+      "dependsOn": [
+        "COST-08.a",
+        "COST-07",
+        "COST-05.a"
+      ],
+      "ownerRole": "백엔드/도메인",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "일관된 입력 manifest/hash와 원천 버전으로 결과를 고정한다.",
+        "계산 중 변경된 입력의 결과는 현재로 게시하지 않고 직전 성공값·갱신 상태를 표시한다."
+      ]
+    },
+    {
+      "id": "COST-09",
+      "epic": "COST-09",
+      "stage": "D2",
+      "title": "원가 현황·재료 영향·누락 확인함",
+      "dependsOn": [
+        "COST-08.b",
+        "COST-07"
+      ],
+      "ownerRole": "프론트/백엔드",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "미완성 결과와 부분 확인 금액이 전체 원가에 섞이지 않는다.",
+        "해당 구성 전체를 읽을 수 없는 역할에 합계·차액·영향 금액을 노출하지 않는다."
+      ]
+    },
+    {
+      "id": "COST-10",
+      "epic": "COST-10",
+      "stage": "D2",
+      "title": "증빙→재료 단가→메뉴 영향→재고 연결",
+      "dependsOn": [
+        "PROC-04",
+        "INV-04.a",
+        "COST-09"
+      ],
+      "ownerRole": "프론트/백엔드",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "사용자가 같은 근거에서 가격 상태와 실제 수령 상태를 구분해 추적한다.",
+        "원본 조회는 cost.source.view와 해당 문서 범위를 별도로 검사한다."
+      ]
+    },
+    {
+      "id": "COST-11",
+      "epic": "COST-11",
+      "stage": "D2",
+      "title": "대표 메뉴 원가 UAT·금액 없는 매뉴얼",
+      "dependsOn": [
+        "COST-09",
+        "COST-10",
+        "COST-06"
+      ],
+      "ownerRole": "QA/매장 운영",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "대표 레시피·매입 규격을 실제 담당자 계산과 대사하고 미확인을 설명한다.",
+        "일반 직원의 매뉴얼 조회에서 단가·원가·매출·계산 원천이 빠진다."
+      ]
+    },
+    {
+      "id": "INV-06",
+      "epic": "INV-06",
+      "stage": "D2",
+      "title": "실제 프렙 생산·재고 경계·실패 롤백",
+      "dependsOn": [
+        "INV-04.a",
+        "COST-06",
+        "COST-03.b",
+        "INV-05.b",
+        "INV-04.b"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "실제 투입 감소와 완성품 입고를 한 번에 반영하며 합산 부족은 전체 롤백한다.",
+        "소모 경계와 이미 사용한 생산 결과의 정정 규칙을 검증한다."
+      ]
+    },
+    {
+      "id": "COST-12",
+      "epic": "COST-12",
+      "stage": "D3",
+      "title": "POS 원천 정규화·옵션/세트 매핑",
+      "dependsOn": [
+        "COST-07",
+        "PROC-04",
+        "COST-08.a"
+      ],
+      "ownerRole": "백엔드/연동",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "실제 주문/행/옵션/개정 ID와 세트 부모/자식 수량 의미를 샘플로 고정한다.",
+        "실제 안정 식별자가 없으면 자동 차감 활성화를 막고 미연결 비중을 표시한다."
+      ]
+    },
+    {
+      "id": "INV-07",
+      "epic": "INV-07",
+      "stage": "D3",
+      "title": "판매→고정 레시피→소모 manifest",
+      "dependsOn": [
+        "COST-12",
+        "COST-03.b",
+        "INV-06"
+      ],
+      "ownerRole": "도메인/백엔드",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "재고형 경계에서 멈추고 가상형을 전개한 뒤 같은 bucket의 필요량을 합산한다.",
+        "원천 개정의 전/후 차이를 대사하고 매핑·단위 누락을 대기 상태로 남긴다."
+      ]
+    },
+    {
+      "id": "INV-08.a",
+      "epic": "INV-08",
+      "stage": "D3",
+      "title": "판매 소모 작업·중복/부족 처리",
+      "dependsOn": [
+        "INV-07",
+        "INV-06",
+        "COST-08.a",
+        "INV-02.b"
+      ],
+      "ownerRole": "백엔드",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "원천 재수집·worker 재시도가 소모를 중복 게시하지 않는다.",
+        "확실한 사용 사실의 부족은 추적 가능한 미배정 음수로 남기며 수량을0으로 자르지 않는다."
+      ]
+    },
+    {
+      "id": "INV-08.b",
+      "epic": "INV-08",
+      "stage": "D3",
+      "title": "POS 취소·금융 환불·실물 반환 정정",
+      "dependsOn": [
+        "INV-08.a",
+        "INV-04.b"
+      ],
+      "ownerRole": "백엔드/QA",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "조리 전/후 취소와 금융 환불을 구분하고 실제 반환만 held로 격리한다.",
+        "순서 역전·부분 취소·이미 소모한 프렙·전량 반전 중복을 검증한다."
+      ]
+    },
+    {
+      "id": "INV-09.b",
+      "epic": "INV-09",
+      "stage": "D3",
+      "title": "POS/공급처 지연·마감·실사 소급 대사",
+      "dependsOn": [
+        "INV-08.b",
+        "INV-09.a"
+      ],
+      "ownerRole": "DB/백엔드",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "실사 전 사용/입고가 늦게 도착한 경우 실측 포함분을 재가산하지 않는다.",
+        "마감 이전 원본을 변경하지 않고 현재 기간 정정과 근거를 연결한다."
+      ]
+    },
+    {
+      "id": "INV-10.b",
+      "epic": "INV-10",
+      "stage": "D3",
+      "title": "생산/POS 반영 상태·지연 확인함·알림",
+      "dependsOn": [
+        "INV-10.a",
+        "INV-06",
+        "INV-08.b",
+        "INV-09.b"
+      ],
+      "ownerRole": "프론트/QA",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "처리 완료 시각·원천 관측 시각·미매핑/실패/음수/기한 알림을 구분한다.",
+        "동기화 조회 성공만으로 실제 소모 반영 완료를 표시하지 않는다."
+      ]
+    },
+    {
+      "id": "INV-12.b",
+      "epic": "INV-12",
+      "stage": "D3",
+      "title": "G2 통합 파일럿·출시/복구 판정",
+      "dependsOn": [
+        "INV-10.b",
+        "COST-11",
+        "INV-12.a"
+      ],
+      "ownerRole": "QA/매장 운영",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "입고→생산→판매→환불/폐기→실사→정정을 실제 시나리오로 완주한다.",
+        "역할별 데이터 보호·잔액 재생성·자동 처리 중지·재처리 절차를 검증한다."
+      ]
+    },
+    {
+      "id": "PROC-06",
+      "epic": "PROC-06",
+      "stage": "D4",
+      "title": "공급처 계약·실제 구매자 API·권한 확인",
+      "dependsOn": [
+        "PROC-01",
+        "COST-02.b"
+      ],
+      "ownerRole": "기획/연동",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "업체명·공식 문서·구매자 범위·원천 ID·개정/페이지/호출 제한을 실제로 확인한다.",
+        "상품 검색 API만 있는 경우 실제 매입/수령 연결 가능으로 판정하지 않는다."
+      ]
+    },
+    {
+      "id": "PROC-07",
+      "epic": "PROC-07",
+      "stage": "D4",
+      "title": "승인된 공급처 한 곳 읽기 어댑터",
+      "dependsOn": [
+        "PROC-06",
+        "PROC-04",
+        "COST-08.a",
+        "INV-12.a"
+      ],
+      "ownerRole": "백엔드/연동",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "인증·커서·재시도·부분 실패·원천 개정을 공통 source DTO에 정규화한다.",
+        "외부 발주·결제 쓰기를 추가하지 않는다."
+      ]
+    },
+    {
+      "id": "INV-11",
+      "epic": "INV-11",
+      "stage": "D4",
+      "title": "공급처 자료→대사→실제 수령 연결",
+      "dependsOn": [
+        "PROC-07",
+        "INV-04.b",
+        "INV-09.a"
+      ],
+      "ownerRole": "백엔드/연동",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "동일 납품의 API/사진을 한 수령 사건에 연결하고 부분 납품을 분리한다.",
+        "주문/출고 조회만 가능한 API가 실제 입고를 자동 확정하지 않는다."
+      ]
+    },
+    {
+      "id": "PROC-08",
+      "epic": "PROC-08",
+      "stage": "D4",
+      "title": "자동화 정책 버전·한도·예외 처리",
+      "dependsOn": [
+        "INV-11",
+        "PROC-05",
+        "COST-08.b",
+        "INV-12.b"
+      ],
+      "ownerRole": "백엔드/QA",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "별도 승인·유효기간·범위·금액/수량 한도를 가진 정책 버전을 검토/구현한다.",
+        "가격 자동 확인과 물리 수령 자동 확인을 별도 허용하며 불완전 자료는 중단한다."
+      ]
+    },
+    {
+      "id": "INV-12.c",
+      "epic": "INV-12",
+      "stage": "D4",
+      "title": "G3 공급처 재수집·정정 파일럿",
+      "dependsOn": [
+        "PROC-08",
+        "INV-11",
+        "INV-12.b"
+      ],
+      "ownerRole": "QA/매장 운영",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "수정/반품/부분 납품/중복 원천/접근 철회 후 재시도까지 실제 자료로 검증한다.",
+        "API 미승인 업체는 기존 수기/증빙 경로를 유지한다."
+      ]
+    },
+    {
+      "id": "COST-13",
+      "epic": "COST-13",
+      "stage": "D5",
+      "title": "판매 시점 원가·이론 사용량 분석",
+      "dependsOn": [
+        "COST-12",
+        "INV-08.b",
+        "COST-08.b"
+      ],
+      "ownerRole": "백엔드/프론트",
+      "relativeSize": "L",
+      "status": "planned",
+      "acceptance": [
+        "시점별 snapshot과 미연결 비중을 표시하고 과거 계산을 현재 단가로 덮어쓰지 않는다.",
+        "이론 사용량·장부 사용량·실사 차이를 구분한다."
+      ]
+    },
+    {
+      "id": "COST-14",
+      "epic": "COST-14",
+      "stage": "D5",
+      "title": "매뉴얼/원가 내보내기·고급 메뉴 분석",
+      "dependsOn": [
+        "COST-13",
+        "COST-11",
+        "INV-10.b"
+      ],
+      "ownerRole": "프론트/백엔드",
+      "relativeSize": "M",
+      "status": "planned",
+      "acceptance": [
+        "내보내기 권한과 모든 구성 범위를 재검증하며 원가 없는 출력도 지원한다.",
+        "재고 환산액을 확정 회계 원가나 기존 영업이익에 자동 합산하지 않는다."
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "path": "/api/costing/items",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "GET: stock.view 또는 cost.ingredient.manage의 안전한 기본정보; POST: cost.ingredient.manage",
+      "target": "item",
+      "workItem": "COST-04.a",
+      "status": "proposed",
+      "note": "기본정보 DTO와 가격 DTO 분리"
+    },
+    {
+      "path": "/api/costing/item-detail",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "기본정보 조회/수정 범위; 금액은 별도 cost.view 검사",
+      "target": "itemId + expectedRevision",
+      "workItem": "COST-04.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/suppliers",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "cost.purchase.manage 또는 cost.ingredient.manage",
+      "target": "supplier",
+      "workItem": "COST-04.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/skus",
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "cost.ingredient.manage",
+      "target": "skuId + expectedRevision",
+      "workItem": "COST-04.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/stock-locations",
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "GET: 허용 위치; 변경: stock.settings.manage",
+      "target": "locationId",
+      "workItem": "INV-03.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/stock-settings",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.settings.manage",
+      "target": "itemId/locationId + policy revision",
+      "workItem": "INV-03.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/stock-access",
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "조직 관리자 또는 명시적 stock.settings.manage + 대상 부서/위치",
+      "target": "assignment/scope",
+      "workItem": "COST-02.b",
+      "status": "proposed",
+      "note": "쓰기 권한이 같은 위치의 stock.view를 필요로 하게 설정 UI/서버/DB 의존성을 일치"
+    },
+    {
+      "path": "/api/costing/stock-summary",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.view",
+      "target": "organizationId + optional locationId/itemId",
+      "workItem": "INV-03.b",
+      "status": "in_progress",
+      "note": "기존 stockApi.getSummary를 이어받고 SQL 결과를 {ok,data}로 감쌈",
+      "implementedMethods": [
+        "GET"
+      ],
+      "verificationScope": "mock_http_only",
+      "deployed": false,
+      "evidence": [
+        "server/routes/costing.js",
+        "test/costing-read-api.test.js"
+      ]
+    },
+    {
+      "path": "/api/costing/stock-history",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.view",
+      "target": "itemId/locationId + cursor",
+      "workItem": "INV-03.b",
+      "status": "proposed",
+      "note": "수량·사건·근거 요약만. 원본 파일/단가 없음"
+    },
+    {
+      "path": "/api/costing/stock-counts",
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.count.submit 또는 stock.count.apply, 읽기에는 해당 위치 stock.view",
+      "target": "countId + expectedRevision",
+      "workItem": "INV-03.a",
+      "status": "proposed",
+      "note": "capturedLedgerSequence와 실사 기준 시각은 서버가 저장"
+    },
+    {
+      "path": "/api/costing/stock-opening",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.count.apply",
+      "target": "opening countId + expectedRevision",
+      "workItem": "INV-03.a",
+      "status": "proposed",
+      "note": "기존 클라이언트 경로 유지"
+    },
+    {
+      "path": "/api/costing/stock-count-apply",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.count.apply",
+      "target": "submitted countId + expectedRevision",
+      "workItem": "INV-09.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/purchases",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "cost.purchase.manage; 금액 조회는 cost.view",
+      "target": "purchase draft",
+      "workItem": "COST-05.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/purchase-detail",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "cost.purchase.manage; 원문은 cost.source.view; 금액은 cost.view",
+      "target": "purchaseId + expectedRevision",
+      "workItem": "COST-05.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/purchase-confirm",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "cost.purchase.confirm",
+      "target": "purchaseId + expectedRevision",
+      "workItem": "COST-05.a",
+      "status": "proposed",
+      "note": "가격 사건/재계산만. 실제 수령은 별도"
+    },
+    {
+      "path": "/api/costing/price-confirm",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "cost.purchase.confirm",
+      "target": "itemId + manual price basis + source/version",
+      "workItem": "COST-05.a",
+      "status": "proposed",
+      "note": "수기 기준단가도 금액/수량 분모·사유 보존"
+    },
+    {
+      "path": "/api/costing/receipt-import",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "원본 문서 접근 + cost.purchase.manage",
+      "target": "documentId/extractionId",
+      "workItem": "PROC-03.a",
+      "status": "proposed",
+      "note": "재추출 중복을 피하고 후보만 생성"
+    },
+    {
+      "path": "/api/costing/procurement-sources",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "cost.source.view + 원천 업무 범위; 등록은 cost.purchase.manage",
+      "target": "sourceId + raw evidence reference",
+      "workItem": "PROC-03.a",
+      "status": "proposed",
+      "note": "수량 전용 직원에게 원본 파일·금액을 제공하지 않음"
+    },
+    {
+      "path": "/api/costing/source-review",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "cost.purchase.manage + 필요시 cost.source.view",
+      "target": "sourceId + candidate revision/hash",
+      "workItem": "PROC-04",
+      "status": "proposed",
+      "note": "SKU/단위/기존 매입 연결. 물리 수령을 자동 확정하지 않음"
+    },
+    {
+      "path": "/api/costing/import-preview",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "catalog: cost.ingredient.manage; purchase: cost.purchase.manage",
+      "target": "file/sourceId + mapping + mode",
+      "workItem": "PROC-03.b",
+      "status": "proposed",
+      "note": "source hash·매핑·버전·만료 시각이 있는 preview contract"
+    },
+    {
+      "path": "/api/costing/import-confirm",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "preview mode와 같은 권한 + 재검증",
+      "target": "previewId + inputHash + idempotencyKey",
+      "workItem": "COST-04.b",
+      "status": "proposed",
+      "note": "카탈로그/매입 초안만 저장. 가격/실물 입고 확정은 별도"
+    },
+    {
+      "path": "/api/costing/purchase-expense-links",
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "변경: cost.purchase.confirm AND expense.manage, 양쪽 부서 범위",
+      "target": "purchaseId + expenseId + allocation",
+      "workItem": "PROC-05",
+      "status": "proposed",
+      "note": "대사 읽기도 지출의 기존 권한을 별도 확인"
+    },
+    {
+      "path": "/api/costing/stock-receipts",
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.receive + 해당 위치 stock.view",
+      "target": "receiptId + expectedRevision",
+      "workItem": "INV-04.a",
+      "status": "proposed",
+      "note": "금액/가격/원본을 제거한 수량 전용 수령 DTO"
+    },
+    {
+      "path": "/api/costing/stock-receive",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.receive",
+      "target": "receiptId + expectedRevision",
+      "workItem": "INV-04.a",
+      "status": "proposed",
+      "note": "실제 수령의 위치/로트/수량과 canonical delivery key 확인"
+    },
+    {
+      "path": "/api/costing/stock-consume",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.consume",
+      "target": "new commandId, expectedRevision=0",
+      "workItem": "INV-05.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/stock-waste",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.waste",
+      "target": "new commandId, expectedRevision=0",
+      "workItem": "INV-05.a",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/stock-transfer",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.transfer, 양쪽 위치",
+      "target": "new commandId, expectedRevision=0",
+      "workItem": "INV-05.b",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/stock-hold",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.adjust, 같은 로트/위치",
+      "target": "new commandId, expectedRevision=0",
+      "workItem": "INV-05.b",
+      "status": "proposed",
+      "note": "원물 합계0, 사용 가능 상태만 변경"
+    },
+    {
+      "path": "/api/costing/stock-correction",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.adjust",
+      "target": "originalOperationId + expectedLedgerSequence + new commandId",
+      "workItem": "INV-04.b",
+      "status": "proposed",
+      "note": "기존 클라이언트 expectedRevision=0은 새 정정 command의 생성 조건. 원본은 불변 ledgerSequence로 검사"
+    },
+    {
+      "path": "/api/costing/stock-return-supplier",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.receive AND stock.adjust",
+      "target": "originalReceipt/operation + returned quantities",
+      "workItem": "INV-04.b",
+      "status": "proposed",
+      "note": "물리 반출만. 금액 환불은 가격·지출 대사로 분리"
+    },
+    {
+      "path": "/api/costing/recipes",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.recipe.manage",
+      "target": "recipe draft",
+      "workItem": "COST-06",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/recipe-detail",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.recipe.manage; 금액은 cost.view",
+      "target": "recipeVersionId + expectedRevision",
+      "workItem": "COST-06",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/recipe-publish",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.recipe.publish, 모든 구성 범위",
+      "target": "recipeVersionId + expectedRevision",
+      "workItem": "COST-06",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/calculate",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.view, 모든 구성 범위",
+      "target": "scenario + input hash",
+      "workItem": "COST-07",
+      "status": "proposed",
+      "note": "시뮬레이션은 저장된 레시피/판매가를 변경하지 않음"
+    },
+    {
+      "path": "/api/costing/dashboard",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.view",
+      "target": "current run + scoped roots",
+      "workItem": "COST-09",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/item-impact",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.view, 모든 영향 구성 범위",
+      "target": "itemId",
+      "workItem": "COST-09",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/history",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.view; 원본 조회는 cost.source.view 별도",
+      "target": "cost/price/recipe version",
+      "workItem": "COST-10",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/manual",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.manual.view 또는 해당 위치 stock.produce 배정+그 위치에서 추적하는 프렙",
+      "target": "recipeVersionId",
+      "workItem": "COST-11",
+      "status": "proposed",
+      "note": "일반 직원은 배정된 프렙의 조리 정보만. 전 메뉴 매뉴얼 권한을 자동 부여하지 않음. 원가 없는 DTO"
+    },
+    {
+      "path": "/api/costing/stock-production",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "stock.produce, 모든 투입/산출 위치",
+      "target": "new commandId, expectedRevision=0, recipeVersionId",
+      "workItem": "INV-06",
+      "status": "proposed",
+      "note": "실제 투입/산출이 완전한 제출에만 batch를 생성"
+    },
+    {
+      "path": "/api/costing/pos-mappings",
+      "methods": [
+        "GET",
+        "POST",
+        "PATCH"
+      ],
+      "stage": "D3",
+      "authMode": "user",
+      "permissionRule": "cost.recipe.manage + 관련 sales.view, 게시에는 cost.recipe.publish",
+      "target": "provider account/menu/option/channel + mapping version",
+      "workItem": "COST-12",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/stock-return-customer",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D3",
+      "authMode": "user",
+      "permissionRule": "stock.adjust, 반환 위치",
+      "target": "sales fact/operation + physical return key",
+      "workItem": "INV-08.b",
+      "status": "proposed",
+      "note": "실물 반환만 held로 입고"
+    },
+    {
+      "path": "/api/costing/supplier-connections",
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "stage": "D4",
+      "authMode": "user",
+      "permissionRule": "cost.integration.manage",
+      "target": "approved provider/account + expectedRevision",
+      "workItem": "PROC-06",
+      "status": "proposed",
+      "note": "secret/token 대신 연결 상태와 허용 capability만 응답"
+    },
+    {
+      "path": "/api/costing/supplier-sync",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D4",
+      "authMode": "user",
+      "permissionRule": "cost.integration.manage",
+      "target": "connectionId + idempotencyKey",
+      "workItem": "PROC-07",
+      "status": "proposed",
+      "note": "비동기 job 접수. 발주/결제 수행 없음"
+    },
+    {
+      "path": "/api/costing/supplier-automation-policy",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "stage": "D4",
+      "authMode": "user",
+      "permissionRule": "cost.integration.manage AND cost.purchase.confirm; 수량 자동화에는 stock.receive/stock.settings.manage 추가",
+      "target": "policyVersion + explicit approval",
+      "workItem": "PROC-08",
+      "status": "proposed",
+      "note": "권한·기간·한도·철회·물리 수령 근거 별도"
+    },
+    {
+      "path": "/api/costing/job-status",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "해당 원천/기능의 사용자 범위",
+      "target": "jobId + organizationId",
+      "workItem": "COST-08.a",
+      "status": "proposed",
+      "note": "lease token, credentials, raw payload는 제외"
+    },
+    {
+      "path": "/api/costing/sales-analysis",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D5",
+      "authMode": "user",
+      "permissionRule": "cost.view AND sales.view",
+      "target": "period + channel + mapping coverage",
+      "workItem": "COST-13",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/export",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D5",
+      "authMode": "user",
+      "permissionRule": "cost.export + 각 데이터 범위; 매뉴얼 출력은 cost.manual.view",
+      "target": "export mode + filters",
+      "workItem": "COST-14",
+      "status": "proposed",
+      "note": ""
+    },
+    {
+      "path": "/api/costing/worker",
+      "methods": [
+        "POST"
+      ],
+      "stage": "D0",
+      "authMode": "worker",
+      "permissionRule": "검증된 내부 호출 + 제한된 worker RPC",
+      "target": "jobId/lease token, actor=worker",
+      "workItem": "COST-08.a",
+      "status": "proposed",
+      "note": "일반 사용자 JWT 경로와 분리. 무제한 service_role DML 금지"
+    },
+    {
+      "path": "/api/costing/module-settings",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "stage": "D0",
+      "authMode": "user",
+      "permissionRule": "허용 조직의 관리자; 초기 파일럿 승인은 배포 운영 경계만 변경",
+      "target": "module revision",
+      "workItem": "COST-02.b",
+      "status": "in_progress",
+      "note": "클라이언트가 pilot 승인·worker 권한·검증 통과 상태를 지정할 수 없음",
+      "implementedMethods": [
+        "GET"
+      ],
+      "verificationScope": "mock_http_only",
+      "deployed": false,
+      "evidence": [
+        "server/routes/costing.js",
+        "test/costing-read-api.test.js"
+      ]
+    },
+    {
+      "path": "/api/costing/stock-lots",
+      "methods": [
+        "GET"
+      ],
+      "stage": "D1",
+      "authMode": "user",
+      "permissionRule": "stock.view, 허용 위치/품목",
+      "target": "itemId/locationId + cursor",
+      "workItem": "INV-03.b",
+      "status": "proposed",
+      "note": "FEFO 후보·가용량·보류/기한·로트만. 매입가/원가/원본 제외"
+    },
+    {
+      "path": "/api/costing/cost-policies",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "stage": "D2",
+      "authMode": "user",
+      "permissionRule": "cost.policy.manage; 금액 조회는 cost.view 별도",
+      "target": "immutable cost policy version",
+      "workItem": "COST-08.b",
+      "status": "proposed",
+      "note": "새 정책 버전과 재계산 작업. 기존 정책 수정 없음"
+    }
+  ],
+  "schemaFollowups": [
+    {
+      "stage": "D0",
+      "name": "timefit_user_food_module_settings",
+      "status": "review_sql_written",
+      "reason": "검토/파일럿 허용 사업장과 수량 쓰기/POS/공급처 자동화 스위치를 DB에서도 검사. 기본 거부",
+      "evidence": "supabase/design/costing_inventory/009_platform_foundations.sql",
+      "applied": false
+    },
+    {
+      "stage": "D0",
+      "name": "timefit_user_food_command_receipts",
+      "status": "review_sql_written",
+      "reason": "재고 원장 밖 명령도 같은 요청 키/입력 hash/결과 식별자로 재요청을 검증",
+      "evidence": "supabase/design/costing_inventory/009_platform_foundations.sql",
+      "applied": false
+    },
+    {
+      "stage": "D4",
+      "name": "timefit_user_food_automation_policy_versions",
+      "status": "proposed_not_created",
+      "reason": "가격/물리 입고 자동 확인의 별도 승인·유효기간·한도·철회 이력"
+    }
+  ],
+  "externalPrerequisites": [
+    {
+      "id": "INPUT-RECEIPTS",
+      "owner": "매장 운영",
+      "neededBy": "INV-12.a",
+      "description": "비식별 처리한 실제 품목 영수증/명세서, 규격, 부분 납품·정정 사례"
+    },
+    {
+      "id": "INPUT-COUNT",
+      "owner": "매장 운영",
+      "neededBy": "INV-12.a",
+      "description": "물리 위치·로트·실사 담당자·기초 실사 시각과 수량"
+    },
+    {
+      "id": "INPUT-RECIPES",
+      "owner": "메뉴 담당자",
+      "neededBy": "COST-11",
+      "description": "대표 메뉴/프렙 레시피·실제 산출량·채널별 판매가와 세금 근거"
+    },
+    {
+      "id": "INPUT-POS",
+      "owner": "매장 운영/연동",
+      "neededBy": "COST-12",
+      "description": "안정된 주문/행/옵션/개정 ID가 있는 실제 POS·취소·환불 샘플"
+    },
+    {
+      "id": "INPUT-SUPPLIER",
+      "owner": "사업주/연동",
+      "neededBy": "PROC-06",
+      "description": "발주처 업체명·공식 구매자 API 계약/문서·허용 범위. 인증은 보안 입력 경로 사용"
+    }
+  ],
+  "exclusions": [
+    "운영 DB 변경·배포·실제 자료 연결은 이번 기획 작성에서 실행하지 않음",
+    "상품 가격표를 실제 매입/수령 근거로 간주하지 않음",
+    "외부 자동 발주·결제와 회계 FIFO/이동평균 평가는 후속 별도 기획"
+  ],
+  "verification": {
+    "previousReferenceTests": 19,
+    "previousSqlExecution": "not_run",
+    "currentPlanChecks": "passed_structure_only",
+    "businessCompletion": false
+  },
+  "execution": {
+    "iteration": "R8",
+    "asOf": "2026-12-07",
+    "productionDeployed": false,
+    "productionDatabaseModified": false,
+    "nativeSqlVerified": true,
+    "milestoneReport": "docs/165-timefit-cost-inventory-database-and-merge-r8-2026-12-07.md",
+    "blockers": [
+      {
+        "id": "PERMANENT_DB_APPLICATION_DEFERRED",
+        "scope": "persistent schema and actual JWT/PostgREST integration",
+        "detail": "User chose code merge only and no effect on existing data; migration is outside automatic migration path."
+      }
+    ],
+    "remainingCritical": [
+      "Actual signed JWT/PostgREST and concurrent transactions after authorized persistent schema application",
+      "Organization context UI and complete account-management parity",
+      "User mutation RPC and worker lease admission",
+      "Material/location/opening/receipt UI and actual data"
+    ],
+    "nativeSqlVerificationScope": "rollback_only_ddl_and_39_assertions"
+  }
+}
