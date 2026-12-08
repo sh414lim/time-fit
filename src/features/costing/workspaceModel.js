@@ -1,4 +1,4 @@
-import { normalizeDecimal, parseRevision } from '../../../shared/costing/decimal.js';
+import { normalizeDecimal, parseDecimal, parseRevision } from '../../../shared/costing/decimal.js';
 
 export function canEstimateMenu(context) {
   if (!context?.session?.user?.id || !context.membership?.organization_id) return false;
@@ -34,6 +34,7 @@ export function projectWorkspaceStock(raw, organizationId) {
       return { itemId: id(row.itemId), locationId: id(row.locationId), name: text(row.name,200), locationName: text(row.locationName,200), baseUnit: row.baseUnit,
         quantityBasis: row.quantityBasis, bookQuantity: row.bookQuantity === null ? null : normalizeDecimal(row.bookQuantity),
         usableQuantity: row.usableQuantity === null ? null : normalizeDecimal(row.usableQuantity), excludedQuantity: normalizeDecimal(row.excludedQuantity,'quantity',{ nonnegative:true }),
+        safetyQuantity: row.safetyQuantity == null ? null : normalizeDecimal(row.safetyQuantity,'quantity',{ nonnegative:true }),
         lastCountedAt: row.lastCountedAt === null ? null : time(row.lastCountedAt), revision: parseRevision(row.revision), qualityFlags: [...row.qualityFlags] };
     }),
     missingCount: raw.missingLocations.length,
@@ -77,4 +78,27 @@ export function displayDecimal(value) {
   if (value === null || value === undefined) return '미확인';
   const [whole,decimal] = String(value).split('.');
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g,',') + (decimal ? '.' + decimal : '');
+}
+
+// Quantity comparisons retain PostgreSQL's eight decimal places, including
+// fractional digits lost by Number. Unknown opening is never 0.
+export function stockRowState(row) {
+  if (row.quantityBasis==='unknown_opening' || row.bookQuantity===null || row.usableQuantity===null) return 'unknown';
+  if (row.qualityFlags?.includes('TRACKING_PAUSED')) return 'paused';
+  const book=parseDecimal(row.bookQuantity),usable=parseDecimal(row.usableQuantity);
+  if (book<0n || usable<0n) return 'negative';
+  if (usable===0n) return 'out';
+  if (row.safetyQuantity!=null && usable<parseDecimal(row.safetyQuantity,{ nonnegative:true })) return 'low';
+  return 'available';
+}
+
+export function filterWorkspaceStock(items,{ search='',locationId='',status='all' }={}) {
+  if (!['all','low','unknown','negative'].includes(status)) throw new TypeError('Invalid stock filter');
+  const query=search.trim().toLocaleLowerCase('ko-KR');
+  return items.filter(row=>{
+    if (locationId && row.locationId!==locationId) return false;
+    if (!row.name.toLocaleLowerCase('ko-KR').includes(query)) return false;
+    const state=stockRowState(row);
+    return status==='all' || (status==='low'?['low','out'].includes(state):state===status);
+  });
 }
