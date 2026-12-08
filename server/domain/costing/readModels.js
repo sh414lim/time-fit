@@ -25,6 +25,7 @@ export function stockSummaryDto(raw, organizationId) {
           locationName: text(item.locationName, 200), baseUnit: item.baseUnit, quantityBasis: item.quantityBasis,
           bookQuantity: optionalQuantity(item.bookQuantity), usableQuantity: optionalQuantity(item.usableQuantity),
           knownRecordedDelta: normalizeDecimal(item.knownRecordedDelta), excludedQuantity: normalizeDecimal(item.excludedQuantity, 'quantity', { nonnegative: true }),
+          safetyQuantity: item.safetyQuantity == null ? null : normalizeDecimal(item.safetyQuantity,'quantity',{ nonnegative:true }),
           lastCountQuantity: item.lastCountQuantity === null ? null : normalizeDecimal(item.lastCountQuantity, 'quantity', { nonnegative: true }),
           lastCountedAt: item.lastCountedAt === null ? null : timestamp(item.lastCountedAt),
           revision: parseRevision(item.revision), ledgerSequence: parseRevision(item.ledgerSequence), qualityFlags: [...item.qualityFlags] };
