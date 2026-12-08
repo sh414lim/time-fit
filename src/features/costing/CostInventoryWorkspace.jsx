@@ -3,6 +3,7 @@ import { quoteManualMenu } from '../../../shared/costing/menuQuote.js';
 import { getAuthContext, supabase } from '../../lib/supabase';
 import { createStockApi } from './stockApi.js';
 import { canEstimateMenu, createWorkspaceStockLoader, displayDecimal } from './workspaceModel.js';
+import { normalizeManualMoneyInput } from './manualInput.js';
 import styles from './CostInventoryWorkspace.module.css';
 
 const UNITS = [['g','g'],['kg','kg'],['mL','mL'],['L','L'],['ea','개']];
@@ -19,9 +20,9 @@ const koreanTime = value => new Intl.DateTimeFormat('ko-KR',{ timeZone:'Asia/Seo
 
 function NumberField({ label, value, onChange, suffix, hint, ...props }) {
   const id = useId();
-  return <label className={styles.field} htmlFor={id}><span>{label}</span><div className={styles.inputWrap}>
-    <input id={id} type="text" inputMode="decimal" autoComplete="off" maxLength={64} value={value} onChange={event=>onChange(event.target.value)} {...props}/>{suffix && <small>{suffix}</small>}
-  </div>{hint && <em>{hint}</em>}</label>;
+  return <label className={styles.field} htmlFor={id}><span id={id+'-label'}>{label}</span><div className={styles.inputWrap}>
+    <input id={id} type="text" inputMode="decimal" autoComplete="off" maxLength={64} value={value} onChange={event=>onChange(event.target.value)} aria-labelledby={id+'-label'} aria-describedby={hint?id+'-hint':undefined} {...props}/>{suffix && <small>{suffix}</small>}
+  </div>{hint && <em id={id+'-hint'}>{hint}</em>}</label>;
 }
 function UnitField({ value, onChange, label }) {
   return <label className={styles.unitField}><span className={styles.srOnly}>{label}</span><select aria-label={label} value={value} onChange={event=>onChange(event.target.value)}>{UNITS.map(([unit,title])=><option key={unit} value={unit}>{title}</option>)}</select></label>;
@@ -34,7 +35,7 @@ function Estimator() {
   const [sellingPrice,setSellingPrice] = useState('');
   const [taxBasis,setTaxBasis] = useState('unknown');
   const quote = useMemo(()=>{
-    try { return quoteManualMenu({ lines,portions,sellingPrice,taxBasis }); }
+    try { return quoteManualMenu({ lines:lines.map(line=>({ ...line,purchaseAmount:normalizeManualMoneyInput(line.purchaseAmount) })),portions,sellingPrice:normalizeManualMoneyInput(sellingPrice),taxBasis }); }
     catch (error) { return { status:'blocked',lines:[],completedLines:0,totalLines:lines.length,portionDisplayKrw:null,batchDisplayKrw:null,costRatePercent:null,error:ISSUES[error.code] || '입력 범위와 숫자 형식을 확인해 주세요.' }; }
   },[lines,portions,sellingPrice,taxBasis]);
   const change = (id,field,value) => setLines(current=>current.map(line=>line.id===id ? { ...line,[field]:value,...(field==='purchaseUnit'?{ baseUnit:BASE[value] }:{} ) } : line));
@@ -46,7 +47,7 @@ function Estimator() {
         <div className={styles.menuFields}>
           <label className={styles.field}><span>메뉴명</span><input maxLength={120} placeholder="예: 토마토 파스타" value={menuName} onChange={e=>setMenuName(e.target.value)}/></label>
           <NumberField label="아래 재료로 만드는 수량" value={portions} onChange={setPortions} suffix="인분"/>
-          <NumberField label="1인분 판매가" value={sellingPrice} onChange={setSellingPrice} suffix="원" placeholder="선택 입력"/>
+          <NumberField label="1인분 판매가" value={sellingPrice} onChange={setSellingPrice} suffix="원" placeholder="선택 입력" hint="예: 10000 또는 10,000"/>
         </div>
         <label className={styles.basisField}><span>원가율의 금액 기준</span><select value={taxBasis} onChange={e=>setTaxBasis(e.target.value)}><option value="unknown">부가세 기준을 확인해 주세요</option><option value="net">매입금액·판매가 모두 부가세 제외</option><option value="gross">매입금액·판매가 모두 부가세 포함</option></select></label>
       </section>
@@ -56,12 +57,12 @@ function Estimator() {
         return <section key={line.id} className={styles.ingredient} aria-label={'재료 '+(index+1)}>
           <div className={styles.ingredientHeading}><span className={styles.number}>{String(index+1).padStart(2,'0')}</span><label className={styles.nameField}><span className={styles.srOnly}>{index+1}번 재료명</span><input maxLength={120} placeholder="재료명을 입력하세요" value={line.name} onChange={e=>change(line.id,'name',e.target.value)}/></label><button type="button" className={styles.remove} onClick={()=>drop(line.id)} aria-label={(line.name || '재료 '+(index+1))+' 삭제'}>삭제</button></div>
           <div className={styles.ingredientFields}>
-            <NumberField label="원가에 반영할 매입금액" value={line.purchaseAmount} onChange={value=>change(line.id,'purchaseAmount',value)} suffix="원" placeholder="구매량 전체의 금액"/>
+            <NumberField label="원가에 반영할 매입금액" value={line.purchaseAmount} onChange={value=>change(line.id,'purchaseAmount',value)} suffix="원" placeholder="구매량 전체의 금액" hint="쉼표는 30,000처럼 세 자리마다 입력해 주세요."/>
             <div className={styles.quantityField}><NumberField label="해당 금액으로 산 구매량" value={line.purchaseQuantity} onChange={value=>change(line.id,'purchaseQuantity',value)} placeholder="예: 2"/><UnitField label={(index+1)+'번 구매 단위'} value={line.purchaseUnit} onChange={value=>change(line.id,'purchaseUnit',value)}/></div>
             <div className={styles.quantityField}><NumberField label="메뉴에 사용하는 양" value={line.quantity} onChange={value=>change(line.id,'quantity',value)} placeholder="예: 120"/><UnitField label={(index+1)+'번 사용 단위'} value={line.unit} onChange={value=>change(line.id,'unit',value)}/></div>
           </div>
           <div className={styles.yieldFields}>
-            <label className={styles.field}><span>사용량의 기준</span><select value={line.quantityBasis} onChange={e=>change(line.id,'quantityBasis',e.target.value)}><option value="AP">손질 전 기준 (AP)</option><option value="EP">손질 후 기준 (EP)</option></select></label>
+            <label className={styles.field}><span>사용량의 기준</span><select value={line.quantityBasis} onChange={e=>change(line.id,'quantityBasis',e.target.value)}><option value="AP">손질 전(AP)</option><option value="EP">손질 후(EP)</option></select></label>
             {line.quantityBasis==='EP' ? <NumberField label="손질 수율" value={line.yieldPercent} onChange={value=>change(line.id,'yieldPercent',value)} suffix="%" placeholder="예: 80"/> : <p className={styles.fieldHelp}>손질 전 사용량에는 수율을 다시 적용하지 않아요.</p>}
             <div className={styles.lineCost}><span>이 재료의 원가</span><strong>{won(result?.displayKrw)}</strong></div>
           </div>
@@ -79,9 +80,10 @@ function Estimator() {
         <dl><div><dt>전체 조리량 재료비</dt><dd>{won(quote.batchDisplayKrw)}</dd></div><div><dt>판매가 대비 원가율</dt><dd>{quote.costRatePercent===null?'미확인':displayDecimal(quote.costRatePercent)+'%'}</dd></div></dl>
         {quote.error && <p className={styles.inputError} role="alert">{quote.error}</p>}
         {quote.portionIssue && <p className={styles.inputError}>조리 수량은 0보다 큰 숫자로 입력해 주세요.</p>}
-        {quote.priceIssue && <p className={styles.inputError}>판매가는 0보다 큰 금액으로 입력해 주세요.</p>}
+        {quote.priceIssue && <p className={styles.inputError}>{quote.priceIssue==='DECIMAL_INVALID'?'판매가의 숫자와 소수 자릿수를 확인해 주세요. 쉼표는 10,000처럼 입력해 주세요.':'판매가는 0보다 큰 금액으로 입력해 주세요.'}</p>}
         {quote.costRatePercent===null && <p className={styles.quoteHint}>재료 입력, 조리 수량, 판매가와 부가세 기준을 확인하면 원가율이 표시돼요.</p>}
         <span className={styles.estimateLabel}>입력한 금액 기준의 참고 원가</span>
+        {quote.completedLines>1 && <p className={styles.roundingNote}>재료별 금액과 합계는 원 단위로 각각 반올림해 표시해요. 합계는 반올림 전 금액으로 계산하므로 표시된 재료비의 합과 다를 수 있어요.</p>}
       </section>
       <section className={styles.guideCard}><span className={styles.guideIcon}>↗</span><h3>수율까지 한 번에</h3><p>2kg을 30,000원에 구입하고 수율이 80%라면, 손질 후 120g을 사용하는 원가는 2,250원이에요.</p><button type="button" className={styles.textButton} disabled={lines.some(line=>line.name || line.purchaseAmount || line.purchaseQuantity || line.quantity || line.yieldPercent || line.densityGPerMl || line.gramsPerEach)} onClick={()=>setLines([knownExample()])}>빈 계산에 예시 넣기 →</button><small>계산 예시이며 실제 매장 자료가 아닙니다.</small></section>
       <p className={styles.scopeNote}>포장재·소스도 재료 행으로 추가할 수 있어요. 인건비·임대료·카드 수수료와 실제 재고 소모는 이번 계산에 포함되지 않습니다.</p>
@@ -133,12 +135,29 @@ export default function CostInventoryWorkspace({ authContext, embedded = false, 
     return ()=>{ current.dispose(); loader.current=null; };
   },[api,organizationId,stockReadEnabled]);
   const activeTab = !canEstimate && tab==='calculator' ? 'stock' : tab;
+  const tabRefs = useRef({});
+  const handleTabKeyDown = event => {
+    if (event.target.getAttribute('role')!=='tab') return;
+    const tabs = canEstimate?['calculator','stock']:['stock'];
+    const index = tabs.indexOf(activeTab);
+    let next;
+    switch (event.key) {
+      case 'ArrowRight': next=tabs[(index+1)%tabs.length]; break;
+      case 'ArrowLeft': next=tabs[(index+tabs.length-1)%tabs.length]; break;
+      case 'Home': next=tabs[0]; break;
+      case 'End': next=tabs[tabs.length-1]; break;
+      default: return;
+    }
+    event.preventDefault();
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
   return <div className={styles.workspace}>
-    <div className={styles.masthead}><div><p className={styles.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴의 재료비를 확인하고, 매장 재고를 차근차근 연결하세요.</p></div>{!embedded && <a href="/" className={styles.outline}>타임핏 홈으로</a>}</div>
+    <div className={styles.masthead}><div><p className={styles.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴의 재료비를 임시 계산해 보세요. 재고·입고 연계는 준비 중이에요.</p></div>{!embedded && <a href="/" className={styles.outline}>타임핏 홈으로</a>}</div>
     <div className={styles.workspaceBar}><span className={styles.workplace}>{authContext?.membership?.timefit_user_organizations?.name || '현재 사업장'}</span><span>원가 계산은 임시 입력 기준 · 재고 변경 없음</span></div>
-    <div className={styles.tabs} role="tablist" aria-label="원가·재고 업무">{canEstimate && <button id={tabId+'-calculator'} aria-controls={tabId+'-calculator-panel'} type="button" role="tab" aria-selected={activeTab==='calculator'} className={activeTab==='calculator'?styles.activeTab:''} onClick={()=>setTab('calculator')}>메뉴 원가 계산</button>}<button id={tabId+'-stock'} aria-controls={tabId+'-stock-panel'} type="button" role="tab" aria-selected={activeTab==='stock'} className={activeTab==='stock'?styles.activeTab:''} onClick={()=>setTab('stock')}>재고 현황{!stockReadEnabled && <span>연결 준비</span>}</button></div>
-    {canEstimate && <div id={tabId+'-calculator-panel'} hidden={activeTab!=='calculator'} role="tabpanel" aria-labelledby={tabId+'-calculator'}><Estimator/></div>}
-    <div id={tabId+'-stock-panel'} hidden={activeTab!=='stock'} role="tabpanel" aria-labelledby={tabId+'-stock'}><StockView state={stock.organizationId===organizationId?stock:{ kind:'loading' }} onRefresh={()=>loader.current?.refresh(organizationId)}/></div>
+    <div className={styles.tabs} role="tablist" aria-label="원가·재고 업무" aria-orientation="horizontal" onKeyDown={handleTabKeyDown}>{canEstimate && <button ref={node=>{tabRefs.current.calculator=node;}} id={tabId+'-calculator'} aria-controls={tabId+'-calculator-panel'} type="button" role="tab" tabIndex={activeTab==='calculator'?0:-1} aria-selected={activeTab==='calculator'} className={activeTab==='calculator'?styles.activeTab:''} onClick={()=>setTab('calculator')}>메뉴 원가 계산</button>}<button ref={node=>{tabRefs.current.stock=node;}} id={tabId+'-stock'} aria-controls={tabId+'-stock-panel'} type="button" role="tab" tabIndex={activeTab==='stock'?0:-1} aria-selected={activeTab==='stock'} className={activeTab==='stock'?styles.activeTab:''} onClick={()=>setTab('stock')}>재고 현황{!stockReadEnabled && <span>연결 준비</span>}</button></div>
+    {canEstimate && <div id={tabId+'-calculator-panel'} hidden={activeTab!=='calculator'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-calculator'}><Estimator/></div>}
+    <div id={tabId+'-stock-panel'} hidden={activeTab!=='stock'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-stock'}><StockView state={stock.organizationId===organizationId?stock:{ kind:'loading' }} onRefresh={()=>loader.current?.refresh(organizationId)}/></div>
   </div>;
 }
 
