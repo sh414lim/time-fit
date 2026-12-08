@@ -4,6 +4,7 @@ import { uuid, scalar } from '../domain/costing/contracts.js';
 import { bearerToken } from '../domain/costing/auth.js';
 import { costingGatewayFromEnvironment } from '../domain/costing/rpcClient.js';
 import { moduleSettingsDto, stockSummaryDto } from '../domain/costing/readModels.js';
+import { testMenuEstimatesDto } from '../domain/costing/testEstimates.js';
 
 const PUBLIC_ERRORS = Object.freeze({
   SESSION_REQUIRED: [401, '로그인이 필요합니다.'],
@@ -15,7 +16,7 @@ const PUBLIC_ERRORS = Object.freeze({
 });
 
 export function createCostingReadHandler(kind, { gatewayFactory = costingGatewayFromEnvironment } = {}) {
-  if (!['summary','settings'].includes(kind)) throw new TypeError('Unsupported read handler');
+  if (!['summary','settings','test-estimates'].includes(kind)) throw new TypeError('Unsupported read handler');
   return async (req, res) => {
     const requestId = randomUUID();
     res.setHeader?.('Cache-Control', 'private, no-store');
@@ -36,6 +37,10 @@ export function createCostingReadHandler(kind, { gatewayFactory = costingGateway
       const settings = moduleSettingsDto(await gateway.rpcAsUser(auth, 'timefit_food_module_settings', { p_organization_id: organizationId }), organizationId);
       if (kind === 'settings') return res.status(200).json({ ok: true, data: settings, requestId });
       if (!settings.pilotApproved) throw new CostingError('FEATURE_NOT_ENABLED', '아직 활성화되지 않은 기능입니다.');
+      if (kind==='test-estimates') {
+        const raw=await gateway.rpcAsUser(auth,'timefit_food_test_menu_estimates',{ p_organization_id:organizationId });
+        return res.status(200).json({ ok:true,data:testMenuEstimatesDto(raw,organizationId),requestId });
+      }
       // The RPC independently verifies the actual user's location permissions.
       const raw = await gateway.rpcAsUser(auth, 'timefit_food_stock_quantities', { p_organization_id: organizationId, p_location_id: locationId, p_item_id: itemId });
       return res.status(200).json({ ok: true, data: stockSummaryDto(raw, organizationId), requestId });
@@ -49,3 +54,4 @@ export function createCostingReadHandler(kind, { gatewayFactory = costingGateway
 
 export const stockSummary = createCostingReadHandler('summary');
 export const moduleSettings = createCostingReadHandler('settings');
+export const testMenuEstimates = createCostingReadHandler('test-estimates');

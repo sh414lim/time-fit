@@ -39,11 +39,11 @@ export function quoteManualMenu({ lines, portions = '1', sellingPrice = '', taxB
   catch (error) { if (!(error instanceof CostingError)) throw error; portionIssue = error.code; }
   let price = null; let priceIssue = null;
   if (!missing(sellingPrice)) {
-    try { price = fromDecimal(sellingPrice, 'amount', { positive: true }); }
+    try { price = fromDecimal(sellingPrice, 'amount', { nonnegative: true }); }
     catch (error) { if (!(error instanceof CostingError)) throw error; priceIssue = error.code; }
   }
   const canShow = complete && portionCost !== null;
-  const rate = canShow && price && ['net','gross'].includes(taxBasis)
+  const rate = canShow && price && price.n > 0n && ['net','gross'].includes(taxBasis)
     ? formatDecimal(divideHalfUp(portionCost.n * price.d * 10000n, portionCost.d * price.n), 2) : null;
   return {
     status: results.some(line => line.status === 'blocked') || portionIssue || priceIssue ? 'blocked' : canShow ? 'complete' : 'incomplete',
@@ -51,7 +51,7 @@ export function quoteManualMenu({ lines, portions = '1', sellingPrice = '', taxB
     batchCost: complete ? output(total) : null, batchDisplayKrw: complete ? displayKrw(total) : null,
     portionCost: canShow ? output(portionCost) : null, portionDisplayKrw: canShow ? displayKrw(portionCost) : null,
     costRatePercent: rate, portionIssue, priceIssue,
-    rateIssue: priceIssue ? 'SELLING_PRICE_INVALID' : !price ? 'SELLING_PRICE_MISSING' : !['net','gross'].includes(taxBasis) ? 'TAX_BASIS_UNKNOWN' : null,
+    rateIssue: priceIssue ? 'SELLING_PRICE_INVALID' : !price ? 'SELLING_PRICE_MISSING' : price.n === 0n ? 'FREE_MENU' : !['net','gross'].includes(taxBasis) ? 'TAX_BASIS_UNKNOWN' : null,
     estimateOnly: true, writesStock: false,
   };
 }

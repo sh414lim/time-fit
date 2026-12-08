@@ -2,7 +2,7 @@ import { CostingError } from '../../../shared/costing/decimal.js';
 import { uuid } from './contracts.js';
 import { organizationAccess } from './auth.js';
 
-const USER_READ_RPCS = new Set(['timefit_food_module_settings','timefit_food_stock_quantities']);
+const USER_READ_RPCS = new Set(['timefit_food_module_settings','timefit_food_stock_quantities','timefit_food_test_menu_estimates']);
 const rpcErrors = Object.freeze({
   AUTH_REQUIRED: 'SESSION_REQUIRED', STOCK_SCOPE_FORBIDDEN: 'SCOPE_FORBIDDEN',
   SCOPE_FORBIDDEN: 'SCOPE_FORBIDDEN', FEATURE_NOT_ENABLED: 'FEATURE_NOT_ENABLED',
