@@ -34,7 +34,7 @@ test('missing selling price or tax basis does not invent a cost rate',()=>{
   assert.equal(quoteManualMenu({ lines:[line()],sellingPrice:'10000' }).costRatePercent,null);
   assert.equal(quoteManualMenu({ lines:[line()],taxBasis:'gross' }).rateIssue,'SELLING_PRICE_MISSING');
   const zero=quoteManualMenu({ lines:[line()],sellingPrice:'0',taxBasis:'net' });
-  assert.equal(zero.costRatePercent,null);assert.equal(zero.batchCost,'2250');assert.equal(zero.priceIssue,'DECIMAL_RANGE');
+  assert.equal(zero.costRatePercent,null);assert.equal(zero.batchCost,'2250');assert.equal(zero.priceIssue,null);assert.equal(zero.rateIssue,'FREE_MENU');assert.equal(zero.status,'complete');
 });
 test('invalid yield, unsafe numeric inputs and invalid portions fail without a plausible total',()=>{
   for(const patch of [{ yieldPercent:'101' },{ yieldPercent:'0' },{ purchaseAmount:30000 },{ purchaseQuantity:'-2' },{ quantity:'NaN' }]) {

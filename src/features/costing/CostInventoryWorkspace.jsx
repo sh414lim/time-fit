@@ -28,12 +28,41 @@ function UnitField({ value, onChange, label }) {
   return <label className={styles.unitField}><span className={styles.srOnly}>{label}</span><select aria-label={label} value={value} onChange={event=>onChange(event.target.value)}>{UNITS.map(([unit,title])=><option key={unit} value={unit}>{title}</option>)}</select></label>;
 }
 
-function Estimator() {
+function RegisteredTestMenus({ api,organizationId,onApply }) {
+  const [state,setState]=useState({ kind:'idle',menus:[] });
+  const [selected,setSelected]=useState('');
+  const generation=useRef(0);
+  useEffect(()=>{ generation.current+=1;setState({ kind:'idle',menus:[] });setSelected('');return ()=>{generation.current+=1;}; },[organizationId]);
+  const load=async()=>{
+    const current=++generation.current;setState({ kind:'loading',menus:[] });setSelected('');
+    try {
+      const result=await api.getTestMenuEstimates(organizationId);
+      if(current!==generation.current)return;
+      if(result.data?.organizationId!==organizationId || result.data?.testOnly!==true || !Array.isArray(result.data.menus))throw new Error('invalid_menu_response');
+      setState({ kind:'ready',menus:result.data.menus });
+    } catch(error) {
+      if(current!==generation.current)return;
+      setState({ kind:error.code==='FEATURE_NOT_ENABLED'?'not_enabled':error.code==='SCOPE_FORBIDDEN'?'forbidden':'error',menus:[] });
+    }
+  };
+  return <section className={styles.panel+' '+styles.testMenuPanel} aria-label="등록 테스트 메뉴">
+    <div className={styles.sectionHeading}><div><span className={styles.eyebrow}>TEST MENU</span><h2>등록된 테스트 메뉴</h2></div><span className={styles.badge}>관리자용 TEST</span></div>
+    <p className={styles.fieldHelp}>토스에서 가져온 메뉴명·최근 주문 단가를 기준으로 만든 시험 자료입니다. 재료·매입가·레시피·재고량은 가정값이며 실제 영수증과 실사로 확인해야 합니다.</p>
+    {state.kind==='ready' && state.menus.length>0 ? <>
+      <label className={styles.basisField}><span>불러올 테스트 메뉴</span><select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">메뉴 선택 ({state.menus.length}개)</option>{state.menus.map(menu=><option key={menu.recipeVersionId} value={menu.recipeVersionId}>{menu.name}</option>)}</select></label>
+      <button type="button" className={styles.outline+' '+styles.testMenuAction} disabled={!selected} onClick={()=>{const menu=state.menus.find(row=>row.recipeVersionId===selected);if(menu)onApply(menu);}}>선택 메뉴 불러오기</button>
+    </> : <button type="button" className={styles.outline} disabled={state.kind==='loading'} onClick={load}>{state.kind==='loading'?'테스트 메뉴 확인 중…':'등록 테스트 메뉴 조회'}</button>}
+    <p className={styles.fieldHelp} role="status">{state.kind==='ready'?(state.menus.length?'불러오면 현재 계산 입력이 바뀝니다. 변경값은 등록 원본과 재고에 저장되지 않습니다.':'등록된 테스트 메뉴가 없습니다.'):state.kind==='not_enabled'?'테스트 메뉴 연결이 활성화되지 않은 사업장입니다.':state.kind==='forbidden'?'등록 테스트 메뉴는 사업장 관리자만 조회할 수 있습니다.':state.kind==='error'?'테스트 메뉴를 불러오지 못했습니다. 다시 조회해 주세요.':''}</p>
+  </section>;
+}
+
+function Estimator({ api,organizationId }) {
   const [lines,setLines] = useState(()=>[freshLine()]);
   const [menuName,setMenuName] = useState('');
   const [portions,setPortions] = useState('1');
   const [sellingPrice,setSellingPrice] = useState('');
   const [taxBasis,setTaxBasis] = useState('unknown');
+  const [loadedTest,setLoadedTest]=useState(false);
   const quote = useMemo(()=>{
     try { return quoteManualMenu({ lines:lines.map(line=>({ ...line,purchaseAmount:normalizeManualMoneyInput(line.purchaseAmount) })),portions,sellingPrice:normalizeManualMoneyInput(sellingPrice),taxBasis }); }
     catch (error) { return { status:'blocked',lines:[],completedLines:0,totalLines:lines.length,portionDisplayKrw:null,batchDisplayKrw:null,costRatePercent:null,error:ISSUES[error.code] || '입력 범위와 숫자 형식을 확인해 주세요.' }; }
@@ -42,6 +71,11 @@ function Estimator() {
   const drop = id => setLines(current=>current.length===1 ? [freshLine()] : current.filter(line=>line.id!==id));
   return <div className={styles.estimatorGrid}>
     <div>
+      <RegisteredTestMenus api={api} organizationId={organizationId} onApply={menu=>{
+        setMenuName(menu.name);setPortions(menu.portions);setSellingPrice(menu.sellingPrice);setTaxBasis('unknown');
+        setLines(menu.lines.map(line=>({ ...freshLine(),...line })));setLoadedTest(true);
+      }}/>
+      {loadedTest && <p className={styles.footnote} role="status">TEST 자료를 불러왔습니다. 표시 원가는 가상 매입가 기준이며, 부가세 기준을 확인하기 전에는 원가율을 표시하지 않습니다.</p>}
       <section className={styles.panel} aria-labelledby="cost-menu-heading">
         <div className={styles.sectionHeading}><div><span className={styles.eyebrow}>MENU COST</span><h2 id="cost-menu-heading">메뉴의 원가를 계산해 보세요</h2></div><span className={styles.badge}>이번 계산에만 사용</span></div>
         <div className={styles.menuFields}>
@@ -80,8 +114,8 @@ function Estimator() {
         <dl><div><dt>전체 조리량 재료비</dt><dd>{won(quote.batchDisplayKrw)}</dd></div><div><dt>판매가 대비 원가율</dt><dd>{quote.costRatePercent===null?'미확인':displayDecimal(quote.costRatePercent)+'%'}</dd></div></dl>
         {quote.error && <p className={styles.inputError} role="alert">{quote.error}</p>}
         {quote.portionIssue && <p className={styles.inputError}>조리 수량은 0보다 큰 숫자로 입력해 주세요.</p>}
-        {quote.priceIssue && <p className={styles.inputError}>{quote.priceIssue==='DECIMAL_INVALID'?'판매가의 숫자와 소수 자릿수를 확인해 주세요. 쉼표는 10,000처럼 입력해 주세요.':'판매가는 0보다 큰 금액으로 입력해 주세요.'}</p>}
-        {quote.costRatePercent===null && <p className={styles.quoteHint}>재료 입력, 조리 수량, 판매가와 부가세 기준을 확인하면 원가율이 표시돼요.</p>}
+        {quote.priceIssue && <p className={styles.inputError}>{quote.priceIssue==='DECIMAL_INVALID'?'판매가의 숫자와 소수 자릿수를 확인해 주세요. 쉼표는 10,000처럼 입력해 주세요.':'판매가는 0 이상인 금액으로 입력해 주세요.'}</p>}
+        {quote.costRatePercent===null && <p className={styles.quoteHint}>{quote.rateIssue==='FREE_MENU'?'무료 제공 메뉴는 재료비만 계산하며 원가율은 표시하지 않습니다.':'재료 입력, 조리 수량, 판매가와 부가세 기준을 확인하면 원가율이 표시돼요.'}</p>}
         <span className={styles.estimateLabel}>입력한 금액 기준의 참고 원가</span>
         {quote.completedLines>1 && <p className={styles.roundingNote}>재료별 금액과 합계는 원 단위로 각각 반올림해 표시해요. 합계는 반올림 전 금액으로 계산하므로 표시된 재료비의 합과 다를 수 있어요.</p>}
       </section>
@@ -110,6 +144,7 @@ function StockView({ state, onRefresh }) {
   const locations = [...new Map(data.items.map(row=>[row.locationId,row.locationName]))];
   const rows = data.items.filter(row=>(!location || row.locationId===location) && row.name.toLocaleLowerCase('ko-KR').includes(search.toLocaleLowerCase('ko-KR')));
   return <>
+    {data.items.some(row=>row.locationName.startsWith('[TEST]')) && <p className={styles.footnote} role="note">[TEST] 위치의 수량은 기능 시험용 가상 재고입니다. 실제 입고·실사 수량과 구분해 주세요.</p>}
     <div className={styles.stockMetrics}><section><span>조회 중인 재료</span><strong>{new Set(data.items.map(row=>row.itemId)).size}<small>개</small></strong></section><section><span>기초 실사 미확인</span><strong>{data.missingCount}<small>항목</small></strong></section><section><span>음수 장부 수량</span><strong>{data.items.filter(row=>row.bookQuantity?.startsWith('-')).length}<small>항목</small></strong></section></div>
     <section className={styles.panel}><div className={styles.stockToolbar}><div><h2>위치별 재고</h2><p>{koreanTime(data.asOf)} 조회 · 조회가 허용된 위치 기준</p></div><button type="button" className={styles.outline} onClick={onRefresh}>새로고침</button></div><div className={styles.stockFilters}><label><span className={styles.srOnly}>재료 검색</span><input placeholder="재료명 검색" value={search} onChange={e=>setSearch(e.target.value)}/></label><label><span className={styles.srOnly}>조회 위치</span><select value={location} onChange={e=>setLocation(e.target.value)}><option value="">허용된 전체 위치</option>{locations.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label></div>
       <div className={styles.tableScroll}><table className={styles.stockTable}><thead><tr><th>재료 / 위치</th><th>장부 수량</th><th>사용 가능 수량</th><th>확인 상태</th></tr></thead><tbody>{rows.map(row=><tr key={row.itemId+row.locationId}><td><strong>{row.name}</strong><small>{row.locationName}</small></td><td className={row.bookQuantity?.startsWith('-')?styles.negative:''}>{displayDecimal(row.bookQuantity)}{row.bookQuantity!==null && <small>{row.baseUnit==='ea'?'개':row.baseUnit}</small>}</td><td>{displayDecimal(row.usableQuantity)}{row.usableQuantity!==null && <small>{row.baseUnit==='ea'?'개':row.baseUnit}</small>}</td><td>{row.quantityBasis==='unknown_opening'?<span className={styles.warning}>기초 실사 필요</span>:<span className={styles.badge}>장부 추정</span>}{row.qualityFlags.includes('HELD_QUANTITY') && <small>보류 수량 포함</small>}{row.qualityFlags.includes('EXPIRED_QUANTITY') && <small>사용기한 확인 필요</small>}{row.lastCountedAt && <small>최근 실사 {koreanTime(row.lastCountedAt)}</small>}</td></tr>)}</tbody></table>{!rows.length && <p className={styles.noResults}>검색 조건에 맞는 재료가 없습니다.</p>}</div>
@@ -119,7 +154,7 @@ function StockView({ state, onRefresh }) {
   </>;
 }
 
-export default function CostInventoryWorkspace({ authContext, embedded = false, stockReadEnabled = process.env.NEXT_PUBLIC_TIMEFIT_STOCK_READ_UI === 'true' }) {
+export default function CostInventoryWorkspace({ authContext, embedded = false, stockReadEnabled = process.env.NEXT_PUBLIC_TIMEFIT_STOCK_READ_UI !== 'false' }) {
   const canEstimate = canEstimateMenu(authContext); const organizationId = authContext?.membership?.organization_id;
   const [tab,setTab] = useState(canEstimate?'calculator':'stock');
   const [stock,setStock] = useState({ kind:'loading' }); const loader = useRef(null); const tabId = useId();
@@ -153,10 +188,10 @@ export default function CostInventoryWorkspace({ authContext, embedded = false, 
     tabRefs.current[next]?.focus();
   };
   return <div className={styles.workspace}>
-    <div className={styles.masthead}><div><p className={styles.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴의 재료비를 임시 계산해 보세요. 재고·입고 연계는 준비 중이에요.</p></div>{!embedded && <a href="/" className={styles.outline}>타임핏 홈으로</a>}</div>
+    <div className={styles.masthead}><div><p className={styles.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴의 재료비를 계산하고 연결된 사업장의 재고를 확인하세요.</p></div>{!embedded && <a href="/" className={styles.outline}>타임핏 홈으로</a>}</div>
     <div className={styles.workspaceBar}><span className={styles.workplace}>{authContext?.membership?.timefit_user_organizations?.name || '현재 사업장'}</span><span>원가 계산은 임시 입력 기준 · 재고 변경 없음</span></div>
     <div className={styles.tabs} role="tablist" aria-label="원가·재고 업무" aria-orientation="horizontal" onKeyDown={handleTabKeyDown}>{canEstimate && <button ref={node=>{tabRefs.current.calculator=node;}} id={tabId+'-calculator'} aria-controls={tabId+'-calculator-panel'} type="button" role="tab" tabIndex={activeTab==='calculator'?0:-1} aria-selected={activeTab==='calculator'} className={activeTab==='calculator'?styles.activeTab:''} onClick={()=>setTab('calculator')}>메뉴 원가 계산</button>}<button ref={node=>{tabRefs.current.stock=node;}} id={tabId+'-stock'} aria-controls={tabId+'-stock-panel'} type="button" role="tab" tabIndex={activeTab==='stock'?0:-1} aria-selected={activeTab==='stock'} className={activeTab==='stock'?styles.activeTab:''} onClick={()=>setTab('stock')}>재고 현황{!stockReadEnabled && <span>연결 준비</span>}</button></div>
-    {canEstimate && <div id={tabId+'-calculator-panel'} hidden={activeTab!=='calculator'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-calculator'}><Estimator/></div>}
+    {canEstimate && <div id={tabId+'-calculator-panel'} hidden={activeTab!=='calculator'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-calculator'}><Estimator api={api} organizationId={organizationId}/></div>}
     <div id={tabId+'-stock-panel'} hidden={activeTab!=='stock'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-stock'}><StockView state={stock.organizationId===organizationId?stock:{ kind:'loading' }} onRefresh={()=>loader.current?.refresh(organizationId)}/></div>
   </div>;
 }

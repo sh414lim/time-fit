@@ -1,5 +1,5 @@
 /**
- * Authenticated HTTP boundary. Read routes exist; persistent schema is deferred.
+ * Authenticated read boundary. Stock mutations have no public HTTP handler.
  * The synthetic design preview never imports this client.
  */
 export class StockApiError extends Error {
@@ -53,6 +53,7 @@ export function createStockApi({ getAccessToken, fetchImpl = globalThis.fetch, t
   };
   return {
     getModuleSettings: organizationId => request('module-settings', organizationId),
+    getTestMenuEstimates: organizationId => request('test-menu-estimates', organizationId),
     getSummary: (organizationId, filters) => request('stock-summary', organizationId, undefined, filters),
     postCommand: (organizationId, command) => {
       const path = COMMAND_PATHS[command.kind];

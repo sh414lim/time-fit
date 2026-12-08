@@ -1,8 +1,8 @@
 # TimeFit 메뉴 원가·매입·재고 DB 설계 R5
 
-작성: 2026-12-07. 개정: R7 기반 구현. 상태: **검토용 SQL / 영구 적용 보류 / PostgreSQL 롤백 검증 통과**. [164 코드·검증 현황](../../../docs/164-timefit-cost-inventory-foundation-progress-r7-2026-12-07.md)을 함께 따른다.
+작성: 2026-12-07. 개정: 2026-12-08 R13. 상태: **사용자 승인 후 기초 스키마 적용 / TEST 파일럿 조회 제공 / 일반 쓰기 비활성**. 현재 상태는 [170 R13 기록](../../../docs/170-timefit-costing-test-pilot-r13-2026-12-08.md)을 따른다. 아래 R7·R8 검증 기록은 당시의 이력이다.
 
-전체 설명과 ERD는 [161 DB 설계서](../../../docs/161-timefit-cost-inventory-database-design-r5-2026-12-07.md)를 따른다. 이 디렉터리는 Supabase 자동 마이그레이션 경로가 아니다. 실제 영수증·API 인증·현재 재고를 연결한 상태도 아니다.
+전체 설명과 ERD는 [161 DB 설계서](../../../docs/161-timefit-cost-inventory-database-design-r5-2026-12-07.md)를 따른다. 이 디렉터리는 설계 참조이며 자동 마이그레이션 경로가 아니다. 적용된 기초 SQL은 `supabase/migrations/20261208030514_costing_inventory_foundation.sql`이다. TEST 재고 조회를 제공하며 실제 영수증·공급처 API 연결은 남아 있다.
 
 ## 파일과 순서
 
@@ -81,6 +81,6 @@ psql -X --set ON_ERROR_STOP=1 --dbname timefit_food_review_r7 \
 
 R7에서는 신규 원가·재고 경계의 연결 관리자/정지 판정을 보강하고 모듈 설정이 없는 사업장을 기본 비활성으로 처리한다. 실제 운영의 feature flag는 변경하지 않았다. 읽기 전용 reference 메타데이터 대조 결과는 [R7 보고서](../../../docs/164-timefit-cost-inventory-foundation-progress-r7-2026-12-07.md)를 따른다.
 
-## 영구 적용 보류
+## R13 승격 기록
 
-사용자 선택에 따라 컴파일한 적용본은 `pending_migrations/`에 둔다. `supabase/migrations/`의 자동 적용 대상에는 포함하지 않는다. 코드 병합만으로 DB에 영구 변경을 가하지 않는다.
+사용자의 명시 승인 후 검토한 SQL을 그대로 적용하고 정식 마이그레이션으로 승격했다. `pending_migrations/` 파일은 승인 당시 해시 비교용 참조다. 이미 적용된 DB에 개별 모듈이나 pending 파일을 다시 실행하지 않는다. 관리자 전용 TEST 메뉴 읽기는 `20261208031405_costing_test_estimates_read.sql`에 기록했다. 상세 권한·실행 결과·제한은 R13 기록을 따른다.
