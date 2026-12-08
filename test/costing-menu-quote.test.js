@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { quoteManualMenu } from '../shared/costing/menuQuote.js';
+import { normalizeManualMoneyInput } from '../src/features/costing/manualInput.js';
 
 const line = patch => ({ id:'a',name:'토마토',purchaseAmount:'30000',purchaseQuantity:'2',purchaseUnit:'kg',baseUnit:'g',quantity:'120',unit:'g',quantityBasis:'EP',yieldPercent:'80',...patch });
 test('manual menu quote applies yield once and computes per-portion cost on an explicit tax basis',()=>{
@@ -51,4 +52,23 @@ test('menu quote caps its input and rejects an empty recipe',()=>{
 test('an unrepresentable aggregate raises a bounded error instead of rounding into a valid total',()=>{
   const huge=line({ purchaseAmount:'9999999999999999',purchaseQuantity:'0.00000001',purchaseUnit:'g',quantity:'0.0001',quantityBasis:'AP' });
   assert.throws(()=>quoteManualMenu({ lines:[huge,huge] }),{ code:'DECIMAL_OVERFLOW' });
+});
+test('manual monetary paste supports correctly grouped commas without floating point conversion',()=>{
+  const quote=quoteManualMenu({
+    lines:[line({ purchaseAmount:normalizeManualMoneyInput('30,000') })],
+    portions:'2',sellingPrice:normalizeManualMoneyInput('10,000'),taxBasis:'net',
+  });
+  assert.equal(quote.batchDisplayKrw,'2250');assert.equal(quote.portionDisplayKrw,'1125');assert.equal(quote.costRatePercent,'11.25');
+  assert.equal(normalizeManualMoneyInput(' 20,000.2500 '),'20000.2500');
+  const huge=quoteManualMenu({ lines:[line({ purchaseAmount:normalizeManualMoneyInput('9,007,199,254,740,993'),purchaseQuantity:'1',purchaseUnit:'g',quantity:'1',quantityBasis:'AP' })] });
+  assert.equal(huge.batchCost,'9007199254740993');
+});
+test('malformed or ambiguous monetary paste stays invalid and cannot silently change magnitude',()=>{
+  for(const raw of ['30,00','3,,000','30,000원','1.000,00','1,234,56','1234,567','0,100']) {
+    const quote=quoteManualMenu({ lines:[line({ purchaseAmount:normalizeManualMoneyInput(raw) })] });
+    assert.equal(quote.batchCost,null,raw);assert.equal(quote.lines[0].issues[0],'DECIMAL_INVALID',raw);
+  }
+  assert.equal(quoteManualMenu({ lines:[line({ purchaseAmount:normalizeManualMoneyInput('-30,000') })] }).batchCost,null);
+  assert.equal(quoteManualMenu({ lines:[line({ purchaseAmount:normalizeManualMoneyInput('0') })] }).batchCost,'0');
+  assert.equal(quoteManualMenu({ lines:[line({ purchaseAmount:normalizeManualMoneyInput('') })] }).batchCost,null);
 });
