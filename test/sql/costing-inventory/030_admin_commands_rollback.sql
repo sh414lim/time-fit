@@ -109,11 +109,17 @@ begin
   stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'safetyQuantity')::numeric=500 and (stock->'items'->0->>'usableQuantity')::numeric=300;
   passed:=passed||jsonb_build_array('safety threshold update leaves quantities intact');
 
-  result:=public.timefit_food_admin_command(org,'toss.import','{}',gen_random_uuid());initial_import:=(result->>'added')::integer;assert initial_import>0;
+  result:=public.timefit_food_admin_command(org,'toss.import','{}',gen_random_uuid());initial_import:=(result->>'added')::integer+(result->>'skipped')::integer;assert initial_import>0;
   snap:=public.timefit_food_admin_workspace(org);select value into entry from jsonb_array_elements(snap->'items') where value->>'sourceKind'='toss' limit 1;
+  saved_payload:=jsonb_build_object('id',entry->>'id','revision',entry->>'revision','name',entry->>'name','kind','menu','baseUnit','portion','categoryId',entry->'categoryId','sellingPrice',entry->'sale'->>'grossPrice','taxType',entry->'sale'->>'taxType','notes','metadata only');
+  perform public.timefit_food_admin_command(org,'item.save',saved_payload,gen_random_uuid());
+  snap:=public.timefit_food_admin_workspace(org);select value into again from jsonb_array_elements(snap->'items') where value->>'id'=entry->>'id';
+  assert again->>'priceSource'=entry->>'priceSource' and again->'sale'->>'id'=entry->'sale'->>'id';
+  entry:=again;
+  passed:=passed||jsonb_build_array('menu metadata edit preserves unchanged selling-price event and its source');
   perform public.timefit_food_admin_command(org,'item.save',jsonb_build_object('id',entry->>'id','revision',entry->>'revision','name',prefix||' manual name','kind','menu','baseUnit','portion','categoryId',entry->'categoryId','sellingPrice','12345','taxType','unknown'),gen_random_uuid());
   result:=public.timefit_food_admin_command(org,'toss.import','{}',gen_random_uuid());assert (result->>'added')::integer=0 and (result->>'skipped')::integer=initial_import;
-  snap:=public.timefit_food_admin_workspace(org);select value into again from jsonb_array_elements(snap->'items') where value->>'id'=entry->>'id';assert again->>'name'=prefix||' manual name' and (again->'sale'->>'grossPrice')::numeric=12345;
+  snap:=public.timefit_food_admin_workspace(org);select value into again from jsonb_array_elements(snap->'items') where value->>'id'=entry->>'id';assert again->>'name'=prefix||' manual name' and (again->'sale'->>'grossPrice')::numeric=12345 and again->>'priceSource'='administrator';
   passed:=passed||jsonb_build_array('Toss imports real categories and does not overwrite manual edits on a repeated import');
   begin perform public.timefit_food_admin_workspace(gen_random_uuid());raise exception 'EXPECTED_TENANT_DENIAL';exception when others then if sqlerrm<>'SCOPE_FORBIDDEN' then raise;end if;end;
   begin perform public.timefit_food_admin_command(gen_random_uuid(),'settings.activate','{}',gen_random_uuid());raise exception 'EXPECTED_TENANT_DENIAL';exception when others then if sqlerrm<>'SCOPE_FORBIDDEN' then raise;end if;end;

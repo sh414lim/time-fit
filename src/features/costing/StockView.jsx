@@ -6,6 +6,7 @@ const time=value=>new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'
 const unit=base=>base==='ea'?'개':base;
 const STATUS={ unknown:['기초 실사 필요','warning'],paused:['추적 중지','warning'],negative:['음수 · 기록 확인','negativeBadge'],out:['품절','warning'],low:['안전재고 미달','warning'],available:['장부 추정','badge'] };
 const EMPTY={
+  idle:['재고를 불러와 주세요','필요할 때 조회하며 페이지 진입 시 자동으로 불러오지 않습니다.'],
   loading:['재고를 확인하고 있어요','허용된 위치의 장부 수량을 불러오는 중입니다.'],
   not_enabled:['재고 연결을 준비하고 있어요','재고 조회는 연결이 완료된 사업장에서 제공됩니다.'],
   no_organization:['사업장 연결을 확인해 주세요','타임핏 홈에서 사업장 연결을 확인한 뒤 다시 열어 주세요.'],
@@ -24,7 +25,7 @@ export default function StockView({state,onRefresh}) {
   const [search,setSearch]=useState(''),[location,setLocation]=useState(''),[status,setStatus]=useState('all');
   if(state.kind!=='ready') {
     const [title,description]=EMPTY[state.kind]||EMPTY.unavailable;
-    return <section className={styles.emptyState} aria-live="polite"><div className={styles.emptyIcon}>{state.kind==='loading'?'◌':'▦'}</div><span className={styles.eyebrow}>STOCK OVERVIEW</span><h2>{title}</h2><p>{description}</p>{['unavailable','forbidden','empty'].includes(state.kind)&&<button type="button" className={styles.primary} onClick={onRefresh}>다시 조회</button>}{state.kind==='signed_out'&&<a className={styles.primary} href="/">로그인하러 가기</a>}<div className={styles.stockSteps}><span>재료 등록</span><i>→</i><span>기초 실사</span><i>→</i><span>실제 입고 확인</span></div><small>실사하지 않은 수량은 0으로 간주하지 않습니다.</small></section>;
+    return <section className={styles.emptyState} aria-live="polite"><div className={styles.emptyIcon}>{state.kind==='loading'?'◌':'▦'}</div><span className={styles.eyebrow}>STOCK OVERVIEW</span><h2>{title}</h2><p>{description}</p>{['idle','unavailable','forbidden','empty'].includes(state.kind)&&<button type="button" className={styles.primary} onClick={onRefresh}>{state.kind==='idle'?'재고 불러오기':'다시 조회'}</button>}{state.kind==='signed_out'&&<a className={styles.primary} href="/">로그인하러 가기</a>}<div className={styles.stockSteps}><span>재료 등록</span><i>→</i><span>기초 실사</span><i>→</i><span>실제 입고 확인</span></div><small>실사하지 않은 수량은 0으로 간주하지 않습니다.</small></section>;
   }
   const {data}=state,locations=[...new Map(data.items.map(row=>[row.locationId,row.locationName]))];
   const counts={all:data.items.length,low:data.items.filter(row=>['out','low'].includes(stockRowState(row))).length,unknown:data.items.filter(row=>stockRowState(row)==='unknown').length,negative:data.items.filter(row=>stockRowState(row)==='negative').length};

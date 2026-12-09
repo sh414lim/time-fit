@@ -7,6 +7,7 @@ import { fraction,fromDecimal,multiply,serializeFraction } from '../../../shared
 import { normalizeManualMoneyInput } from './manualInput.js';
 import { createReceiptSubmission,loadCostCenters,processReceiptDocument,uploadReceiptToGoogleDrive,openFinanceDocument } from '../../lib/supabase';
 import { prepareReceiptFiles } from '../finance/receiptQuality.js';
+import { ImageField } from './ItemImage.jsx';
 import s from './AdminWorkspace.module.css';
 
 export const unit=value=>({ea:'개',portion:'인분',set:'세트'})[value]||value;
@@ -35,9 +36,10 @@ function SaveForm({onSave,onClose,busy,children,saveLabel='저장',footer}){
     <footer className={s.dialogFooter}>{footer}<button type="button" className={s.secondary} disabled={busy} onClick={onClose}>닫기</button><button type="submit" className={s.primary} disabled={busy}>{busy?'저장 중…':saveLabel}</button></footer>
   </form>;
 }
-export function ItemForm({item,kind='menu',initialCategoryId=null,data,onSave,onClose,busy}){
+export function ItemForm({api,cacheKey,item,kind='menu',initialCategoryId=null,data,onSave,onClose,busy}){
+  const [imageBusy,setImageBusy]=useState(false);
   const recipe=data.recipeVersions.find(r=>r.id===item?.recipeVersionId);
-  const [form,setForm]=useState(()=>({id:item?.id||null,revision:item?.revision||null,name:item?.name||'',kind:item?.kind||kind,baseUnit:item?.baseUnit||(kind==='menu'?'portion':kind==='set'?'set':'g'),categoryId:item?.categoryId||initialCategoryId,notes:item?.notes||'',status:item?.status||'active',yieldPercent:item?.version?yieldPercent(item.version.edibleYield):'100',densityGPerMl:item?.version?.densityGPerMl||'',gramsPerEach:item?.version?.gramsPerEach||'',price:item?.price?{amount:item.price.amount,quantity:item.price.quantity,taxBasis:item.price.taxBasis}:null,sellingPrice:item?.sale?.grossPrice??'',taxType:item?.sale?.taxType||'unknown',recipe:{outputQuantity:recipe?.outputQuantity||'1',lines:recipe?.lines.map(l=>({itemId:l.itemId,quantity:l.quantity,unit:l.unit,quantityBasis:l.quantityBasis}))||[]}}));
+  const [form,setForm]=useState(()=>({id:item?.id||null,revision:item?.revision||null,name:item?.name||'',kind:item?.kind||kind,baseUnit:item?.baseUnit||(kind==='menu'?'portion':kind==='set'?'set':'g'),categoryId:item?.categoryId||initialCategoryId,image:item?.image||null,notes:item?.notes||'',status:item?.status||'active',yieldPercent:item?.version?yieldPercent(item.version.edibleYield):'100',densityGPerMl:item?.version?.densityGPerMl||'',gramsPerEach:item?.version?.gramsPerEach||'',price:item?.price?{amount:item.price.amount,quantity:item.price.quantity,taxBasis:item.price.taxBasis}:null,sellingPrice:item?.sale?.grossPrice??'',taxType:item?.sale?.taxType||'unknown',recipe:{outputQuantity:recipe?.outputQuantity||'1',lines:recipe?.lines.map(l=>({itemId:l.itemId,quantity:l.quantity,unit:l.unit,quantityBasis:l.quantityBasis}))||[]}}));
   const set=(k,v)=>setForm(f=>({...f,[k]:v}));const raw=['raw','packaging'].includes(form.kind),menu=['menu','set'].includes(form.kind);
   const ingredients=active(data.items).filter(i=>['raw','packaging','prep'].includes(i.kind)&&i.id!==item?.id);
   const changeLine=(index,key,value)=>setForm(f=>({...f,recipe:{...f.recipe,lines:f.recipe.lines.map((l,i)=>{
@@ -47,7 +49,7 @@ export function ItemForm({item,kind='menu',initialCategoryId=null,data,onSave,on
   const previewItem={id:draftId,recipeVersionId:'draft-recipe',sale:form.sellingPrice===''?null:{grossPrice:normalizeManualMoneyInput(form.sellingPrice),taxType:form.taxType,vatRate:form.taxType==='tax_free'?'0':form.taxType==='taxable'?'0.1':null}};
   let preview;try{preview=quoteCatalogItem({...data,items:[...data.items.filter(i=>i.id!==draftId),previewItem],recipeVersions:[...data.recipeVersions,previewRecipe]},draftId);}catch{preview={portionDisplayKrw:null,costRatePercent:null,issues:['INPUT_INCOMPLETE']};}
   const save=()=>onSave({...form,...(raw?{recipe:undefined,sellingPrice:undefined,taxType:undefined}:{recipe:{...form.recipe,lines:form.recipe.lines.map(l=>({...l,expectedItemRevision:data.items.find(i=>i.id===l.itemId)?.revision}))},price:undefined,yieldPercent:undefined,densityGPerMl:undefined,gramsPerEach:undefined})});
-  return <Modal title={item?`${item.name} 수정`:menu?'메뉴 추가':form.kind==='prep'?'프렙 추가':'재료 추가'} onClose={onClose} busy={busy} wide><SaveForm onSave={save} onClose={onClose} busy={busy}>
+  return <Modal title={item?`${item.name} 수정`:menu?'메뉴 추가':form.kind==='prep'?'프렙 추가':'재료 추가'} onClose={onClose} busy={busy||imageBusy} wide><SaveForm onSave={save} onClose={onClose} busy={busy||imageBusy}>
     <div className={s.formGrid}><Field label={menu?'메뉴명':'재료명'} value={form.name} onChange={v=>set('name',v)} maxLength={200} required autoFocus/>
       <Field label="종류" value={form.kind} onChange={v=>{set('kind',v);set('baseUnit',v==='menu'?'portion':v==='set'?'set':'g');}} disabled={Boolean(item)}>{(menu?[['menu','메뉴'],['set','세트']]:[['raw','식재료'],['packaging','포장재'],['prep','프렙']]).map(([v,n])=><option key={v} value={v}>{n}</option>)}</Field>
       <Field label="기준 단위" value={form.baseUnit} onChange={v=>set('baseUnit',v)} disabled={Boolean(item)} hint={item?'기존 기록의 단위는 유지됩니다. 다른 단위는 새 재료로 등록해 주세요.':undefined}>{(menu?[['portion','인분'],['set','세트']]:[['g','g'],['mL','mL'],['ea','개']]).map(([v,n])=><option key={v} value={v}>{n}</option>)}</Field>
@@ -61,6 +63,7 @@ export function ItemForm({item,kind='menu',initialCategoryId=null,data,onSave,on
       <button type="button" className={s.secondary} disabled={form.recipe.lines.length>=100} onClick={()=>set('recipe',{...form.recipe,lines:[...form.recipe.lines,{itemId:'',quantity:'',unit:'g',quantityBasis:'AP'}]})}>＋ 레시피 재료 추가</button>
       </section><div className={s.costPreview} role="status"><div><span>{form.kind==='prep'?`기준 ${displayDecimal(form.recipe.outputQuantity)}${unit(form.baseUnit)} 재료비`:'1인분 재료비'}</span><strong>{won(form.kind==='prep'?preview.batchDisplayKrw:preview.portionDisplayKrw)}</strong></div><div><span>원가율</span><strong>{preview.costRatePercent==null?'미확인':displayDecimal(preview.costRatePercent)+'%'}</strong></div><small>{preview.status==='complete'?'등록된 매입가·수율 기준':form.recipe.lines.length?'매입가·수율·재료 연결을 확인해 주세요.':'레시피를 등록하면 원가를 확인할 수 있습니다.'}</small></div>
     </>}
+    <ImageField value={form.image} onChange={v=>set('image',v)} api={api} organizationId={data.organizationId} cacheKey={cacheKey} onBusy={setImageBusy}/>
     <Notes value={form.notes} onChange={v=>set('notes',v)}/><p className={s.help}>실제 재고 변경은 입고·생산·실사·사용 기록에서 반영됩니다.</p>
   </SaveForm></Modal>;
 }

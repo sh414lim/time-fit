@@ -1,3 +1,4 @@
+import { normalizeItemImage } from './itemMedia.js';
 import { CostingError, normalizeDecimal, parseDecimal, parseRevision } from './decimal.js';
 
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,10 +25,10 @@ export function normalizeAdminCommand(input){
   else if(action.endsWith('.reorder')){
     object(p,['rows']);const rows=array(p.rows,500).map(r=>{object(r,['id','revision']);return {id:adminId(r.id),revision:revision(r.revision)};});if(!rows.length||new Set(rows.map(r=>r.id)).size!==rows.length)fail('정렬 항목이 중복되었거나 비어 있습니다.');payload={rows};
   }else if(action==='item.save'){
-    object(p,['id','revision','name','kind','baseUnit','categoryId','notes','status','yieldPercent','densityGPerMl','gramsPerEach','price','sellingPrice','taxType','recipe']);
+    object(p,['id','revision','name','kind','baseUnit','categoryId','notes','status','yieldPercent','densityGPerMl','gramsPerEach','price','sellingPrice','taxType','recipe','image']);
     const kind=choice(p.kind,['raw','packaging','prep','menu','set']),baseUnit=choice(p.baseUnit,['g','mL','ea','portion','set']);
     if(['raw','packaging'].includes(kind)&&!['g','mL','ea'].includes(baseUnit))fail('재료 기준 단위를 확인해 주세요.');
-    payload={...identity(p),name:text(p.name,200),kind,baseUnit,categoryId:['menu','set'].includes(kind)?nullableId(p.categoryId):null,notes:text(p.notes,2000,true),status:choice(p.status||'active',['active','archived'])};
+    payload={...identity(p),name:text(p.name,200),kind,baseUnit,categoryId:['menu','set'].includes(kind)?nullableId(p.categoryId):null,notes:text(p.notes,2000,true),status:choice(p.status||'active',['active','archived']),...(p.image!==undefined?{image:normalizeItemImage(p.image)}:{})};
     if(['raw','packaging'].includes(kind)){
       const yieldPercent=quantity(p.yieldPercent||'100');if(Number(yieldPercent)>100||yieldPercent.split('.')[1]?.replace(/0+$/,'').length>6)fail('수율은 0 초과 100% 이하, 소수 6자리까지 입력해 주세요.');
       payload={...payload,yieldPercent,densityGPerMl:p.densityGPerMl?quantity(p.densityGPerMl):null,gramsPerEach:p.gramsPerEach?quantity(p.gramsPerEach):null,price:null};

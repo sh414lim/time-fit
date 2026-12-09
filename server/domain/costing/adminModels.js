@@ -1,3 +1,4 @@
+import { normalizeItemImage } from '../../../shared/costing/itemMedia.js';
 import { CostingError,normalizeDecimal,parseRevision } from '../../../shared/costing/decimal.js';
 import { uuid } from './contracts.js';
 import { moduleSettingsDto } from './readModels.js';
@@ -18,7 +19,7 @@ function project(v,spec){if(!v||typeof v!=='object'||Array.isArray(v))bad();retu
 const list=(fn,max=5000)=>v=>Array.isArray(v)&&v.length<=max?v.map(fn):bad();
 const version=v=>project(v,{id,edibleYield:ratio,densityGPerMl:nullable(q),gramsPerEach:nullable(q)});
 const line=v=>project(v,{itemId:id,quantity:q,unit:one(['g','mL','ea','portion','set']),quantityBasis:one(['AP','EP','output']),childRecipeVersionId:nullable(id),itemVersion:nullable(version)});
-const item=v=>project(v,{id,name:v=>str(v,200),kind:one(['raw','packaging','prep','menu','set']),baseUnit:one(['g','mL','ea','portion','set']),categoryId:nullable(id),sortOrder:num,status:one(['active','archived']),revision:rev,sourceKind:one(['manual','toss']),notes:str,priceSource:v=>str(v,80),sourceObservedAt:nullable(time),
+const item=v=>project(v,{id,name:v=>str(v,200),kind:one(['raw','packaging','prep','menu','set']),baseUnit:one(['g','mL','ea','portion','set']),categoryId:nullable(id),sortOrder:num,status:one(['active','archived']),revision:rev,sourceKind:one(['manual','toss']),sourceKey:nullable(v=>str(v,80)),image:nullable(normalizeItemImage),notes:str,priceSource:v=>str(v,80),sourceObservedAt:nullable(time),
   version:nullable(v=>({...version(v),version:num(v.version)})),
   price:nullable(v=>project(v,{id,amount:a,quantity:q,taxBasis:one(['net','gross']),confirmedAt:time})),
   sale:nullable(v=>project(v,{id,grossPrice:a,taxType:one(['taxable','tax_free','unknown']),vatRate:nullable(ratio)})),recipeVersionId:nullable(id)});
