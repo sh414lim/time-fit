@@ -5,6 +5,8 @@ import { createStockApi } from './stockApi.js';
 import { canEstimateMenu, canManageCosting, createWorkspaceStockLoader, displayDecimal } from './workspaceModel.js';
 import { normalizeManualMoneyInput, manualLineFieldIssues } from './manualInput.js';
 import StockView from './StockView.jsx';
+import { clearImagePreviews } from './ItemImage.jsx';
+import { clearAdminCache } from './adminCache.js';
 import AdminWorkspace from './AdminWorkspace.jsx';
 import styles from './CostInventoryWorkspace.module.css';
 
@@ -98,9 +100,10 @@ export function Estimator() {
 }
 
 export default function CostInventoryWorkspace({ authContext, embedded = false, stockReadEnabled = process.env.NEXT_PUBLIC_TIMEFIT_STOCK_READ_UI !== 'false' }) {
-  const canEstimate = canEstimateMenu(authContext); const organizationId = authContext?.membership?.organization_id;
+  const canEstimate=canEstimateMenu(authContext),isAdmin=canManageCosting(authContext);const organizationId=authContext?.membership?.organization_id;
+  const workspaceKey=[authContext?.session?.user?.id,organizationId,authContext?.membership?.role,authContext?.managementAccount?.id||'',authContext?.managementAccount?.status||'',...(authContext?.managementAccount?.permissions||[]).slice().sort()].join(':');
   const [tab,setTab] = useState(canEstimate?'calculator':'stock');
-  const [stock,setStock] = useState({ kind:'loading' }); const loader = useRef(null); const tabId = useId();
+  const [stock,setStock] = useState({kind:isAdmin?'idle':'loading'}); const loader = useRef(null); const tabId = useId();
   const api = useMemo(()=>createStockApi({ getAccessToken:async()=>{
     if (!supabase) return null;
     const { data,error } = await supabase.auth.getSession();
@@ -108,10 +111,11 @@ export default function CostInventoryWorkspace({ authContext, embedded = false, 
     return data.session?.access_token || null;
   } }),[]);
   useEffect(()=>{
-    const current = createWorkspaceStockLoader({ api,enabled:stockReadEnabled,onChange:setStock }); loader.current=current;
-    current.refresh(organizationId);
+    const current = createWorkspaceStockLoader({ api,enabled:stockReadEnabled,onChange:state=>setStock({...state,accountKey:workspaceKey}) }); loader.current=current;
+    setStock({kind:isAdmin?'idle':'loading',accountKey:workspaceKey,organizationId});
+    if(!isAdmin)current.refresh(organizationId);
     return ()=>{ current.dispose(); loader.current=null; };
-  },[api,organizationId,stockReadEnabled]);
+  },[api,organizationId,stockReadEnabled,isAdmin,workspaceKey]);
   const activeTab = !canEstimate && tab==='calculator' ? 'stock' : tab;
   const tabRefs = useRef({});
   const handleTabKeyDown = event => {
@@ -130,13 +134,13 @@ export default function CostInventoryWorkspace({ authContext, embedded = false, 
     setTab(next);
     tabRefs.current[next]?.focus();
   };
-  if(canManageCosting(authContext))return <AdminWorkspace key={organizationId} api={api} organizationId={organizationId} organizationName={authContext?.membership?.timefit_user_organizations?.name} embedded={embedded} stock={stock.organizationId===organizationId?stock:{kind:'loading'}} onStockRefresh={()=>loader.current?.refresh(organizationId)} calculator={<Estimator/>}/>;
+  if(isAdmin)return <AdminWorkspace key={workspaceKey} cacheKey={workspaceKey} api={api} organizationId={organizationId} organizationName={authContext?.membership?.timefit_user_organizations?.name} embedded={embedded} stock={stock.organizationId===organizationId&&stock.accountKey===workspaceKey?stock:{kind:'idle'}} onStockRefresh={reason=>{if(reason==='load'||['ready','empty'].includes(stock.kind))loader.current?.refresh(organizationId);}} calculator={<Estimator/>}/>;
   return <div className={styles.workspace+(embedded?' '+styles.embeddedWorkspace:'')}>
     <div className={styles.masthead}><div><p className={styles.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴의 재료비를 계산하고 연결된 사업장의 재고를 확인하세요.</p></div>{!embedded && <a href="/" className={styles.outline}>타임핏 홈으로</a>}</div>
     <div className={styles.workspaceBar}><span className={styles.workplace}>{authContext?.membership?.timefit_user_organizations?.name || '현재 사업장'}</span><span>원가 계산은 임시 입력 기준 · 재고 변경 없음</span></div>
     <div className={styles.tabs} role="tablist" aria-label="원가·재고 업무" aria-orientation="horizontal" onKeyDown={handleTabKeyDown}>{canEstimate && <button ref={node=>{tabRefs.current.calculator=node;}} id={tabId+'-calculator'} aria-controls={tabId+'-calculator-panel'} type="button" role="tab" tabIndex={activeTab==='calculator'?0:-1} aria-selected={activeTab==='calculator'} className={activeTab==='calculator'?styles.activeTab:''} onClick={()=>setTab('calculator')}>메뉴 원가 계산</button>}<button ref={node=>{tabRefs.current.stock=node;}} id={tabId+'-stock'} aria-controls={tabId+'-stock-panel'} type="button" role="tab" tabIndex={activeTab==='stock'?0:-1} aria-selected={activeTab==='stock'} className={activeTab==='stock'?styles.activeTab:''} onClick={()=>setTab('stock')}>재고 현황{!stockReadEnabled && <span>연결 준비</span>}</button></div>
     {canEstimate && <div id={tabId+'-calculator-panel'} hidden={activeTab!=='calculator'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-calculator'}><Estimator api={api} organizationId={organizationId}/></div>}
-    <div id={tabId+'-stock-panel'} hidden={activeTab!=='stock'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-stock'}><StockView state={stock.organizationId===organizationId?stock:{ kind:'loading' }} onRefresh={()=>loader.current?.refresh(organizationId)}/></div>
+    <div id={tabId+'-stock-panel'} hidden={activeTab!=='stock'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-stock'}><StockView state={stock.organizationId===organizationId&&stock.accountKey===workspaceKey?stock:{ kind:'loading' }} onRefresh={()=>loader.current?.refresh(organizationId)}/></div>
   </div>;
 }
 
@@ -152,8 +156,8 @@ export function CostInventoryEntry() {
     refresh();
     const subscription = supabase?.auth.onAuthStateChange((event,session)=>{
       if (event==='INITIAL_SESSION') return;
-      if (!session) { generation+=1; if(active)setEntry({ kind:'signed_out' }); return; }
-      if (event==='SIGNED_IN' && active) setEntry({ kind:'loading' });
+      if (!session) { clearAdminCache();clearImagePreviews();generation+=1; if(active)setEntry({ kind:'signed_out' }); return; }
+      if (event==='SIGNED_IN' && active) setEntry(prev=>prev.kind==='ready'&&prev.context?.session?.user?.id===session.user.id?prev:{kind:'loading'});
       const timer=setTimeout(()=>{timers.delete(timer);if(active)refresh();},0);timers.add(timer);
     });
     return ()=>{active=false;generation+=1;for(const timer of timers)clearTimeout(timer);subscription?.data?.subscription?.unsubscribe();};
