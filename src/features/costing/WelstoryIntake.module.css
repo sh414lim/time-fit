@@ -3,4 +3,6 @@
 
 .fieldset{border:0;padding:0;margin:0;min-width:0;display:grid;gap:22px}
 
+.body,.fieldset{grid-template-columns:minmax(0,1fr)}.body>*,.fieldset>*,.source,.line{min-width:0}.tableScroll{width:100%;min-width:0}
+
 .source>header,.line>header{position:static;top:auto;min-height:0;height:auto;padding:0;border:0;box-shadow:none;background:transparent}.body .draftForm{padding:0}.upload>summary{font-size:16px;color:#172337;padding:0;min-height:24px}.upload>summary span{font-weight:400;font-size:12px;color:#627184}.body details.upload{margin:0}@media(max-width:680px){.body{padding:18px 16px 22px}}
