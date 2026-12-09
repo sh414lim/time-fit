@@ -1,7 +1,5 @@
-/**
- * Authenticated read boundary. Stock mutations have no public HTTP handler.
- * The synthetic design preview never imports this client.
- */
+import { normalizeAdminCommand } from '../../../shared/costing/adminContracts.js';
+/** User-session requests; administrator commands have an independent boundary. */
 export class StockApiError extends Error {
   constructor(code, message, status) { super(message); this.name = 'StockApiError'; this.code = code; this.status = status; }
 }
@@ -55,6 +53,8 @@ export function createStockApi({ getAccessToken, fetchImpl = globalThis.fetch, t
     getModuleSettings: organizationId => request('module-settings', organizationId),
     getTestMenuEstimates: organizationId => request('test-menu-estimates', organizationId),
     getSummary: (organizationId, filters) => request('stock-summary', organizationId, undefined, filters),
+    getAdminWorkspace: organizationId => request('admin',organizationId),
+    adminCommand: (organizationId,command) => request('admin',organizationId,normalizeAdminCommand(command)),
     postCommand: (organizationId, command) => {
       const path = COMMAND_PATHS[command.kind];
       if (!path) throw new StockApiError('COMMAND_UNSUPPORTED', '지원하지 않는 재고 작업입니다.', 400);

@@ -32,7 +32,6 @@ export default function StockView({state,onRefresh}) {
   const rows=filterWorkspaceStock(data.items,{search,locationId:location,status});
   const clear=()=>{setSearch('');setLocation('');setStatus('all');};
   return <>
-    {data.items.some(row=>row.locationName.startsWith('[TEST]'))&&<p className={styles.footnote} role="note">[TEST] 위치의 수량은 기능 시험용 가상 재고입니다. 실제 입고·실사 수량과 구분해 주세요.</p>}
     <div className={styles.stockMetrics}>{[['all','조회 중인 재료',new Set(data.items.map(row=>row.itemId)).size,'개'],['low','부족·품절',counts.low,'항목'],['unknown','기초 실사 미확인',counts.unknown,'항목'],['negative','음수 장부 확인',counts.negative,'항목']].map(([key,label,count,suffix])=><button key={key} type="button" aria-pressed={status===key} className={key==='low'&&count?styles.metricWarning:undefined} onClick={()=>setStatus(key)}><span>{label}</span><strong>{count}<small>{suffix}</small></strong></button>)}</div>
     <section className={styles.panel}>
       <div className={styles.stockToolbar}><div><h2>위치별 재고</h2><p>{time(data.asOf)} 조회 · 허용된 전체 위치의 장부 기준</p></div><button type="button" className={styles.outline} onClick={onRefresh}>새로고침</button></div>

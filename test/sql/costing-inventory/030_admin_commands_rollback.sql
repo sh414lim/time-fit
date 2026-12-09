@@ -1,0 +1,127 @@
+-- Run inside BEGIN/ROLLBACK with request.jwt.claim.sub set to an existing
+-- administrator, role authenticated, and timefit_food.uat_org set by the runner.
+-- All business writes roll back. Sequence gaps are intentionally harmless.
+do $$
+declare org uuid:=current_setting('timefit_food.uat_org')::uuid;actor uuid:=auth.uid();
+  prefix text:='UAT-'||gen_random_uuid()::text;passed jsonb:='[]';result jsonb;again jsonb;snap jsonb;entry jsonb;lines jsonb;
+  cat uuid;cat2 uuid;material uuid;menu uuid;prep uuid;supplier uuid;location uuid;location2 uuid;purchase uuid;count_id uuid;request uuid;line_id uuid;recipe_id uuid;
+  saved_payload jsonb;stock jsonb;qty numeric;initial_import integer;current_revision text;
+begin
+  perform public.timefit_food_admin_command(org,'settings.activate','{}',gen_random_uuid());
+  snap:=public.timefit_food_admin_workspace(org);
+  assert (snap->'settings'->>'stockWriteEnabled')::boolean and not (snap->'settings'->>'posAutoEnabled')::boolean and not (snap->'settings'->>'supplierSyncEnabled')::boolean;
+  assert not exists(select 1 from jsonb_array_elements(snap->'items') i where i->>'sourceKind'='sample');
+  passed:=passed||jsonb_build_array('activation keeps automatic integrations off; sample rows excluded');
+
+  request:=gen_random_uuid();saved_payload:=jsonb_build_object('name',prefix||' category');
+  result:=public.timefit_food_admin_command(org,'category.save',saved_payload,request);cat:=(result->>'id')::uuid;
+  again:=public.timefit_food_admin_command(org,'category.save',saved_payload,request);assert (again->>'replayed')::boolean and again->>'id'=cat::text;
+  begin perform public.timefit_food_admin_command(org,'category.save',jsonb_build_object('name','different'),request);raise exception 'EXPECTED_IDEMPOTENCY';exception when others then if sqlerrm<>'IDEMPOTENCY_INPUT_CONFLICT' then raise;end if;end;
+  passed:=passed||jsonb_build_array('category add and identical-request replay; altered replay denied');
+  perform public.timefit_food_admin_command(org,'category.save',jsonb_build_object('id',cat,'revision','0','name',prefix||' category edited'),gen_random_uuid());
+  begin perform public.timefit_food_admin_command(org,'category.save',jsonb_build_object('id',cat,'revision','0','name','stale'),gen_random_uuid());raise exception 'EXPECTED_REVISION';exception when others then if sqlerrm<>'REVISION_CONFLICT' then raise;end if;end;
+  result:=public.timefit_food_admin_command(org,'category.save',jsonb_build_object('name',prefix||' category two'),gen_random_uuid());cat2:=(result->>'id')::uuid;
+  perform public.timefit_food_admin_command(org,'category.reorder',jsonb_build_object('rows',jsonb_build_array(jsonb_build_object('id',cat2,'revision','0'),jsonb_build_object('id',cat,'revision','1'))),gen_random_uuid());
+  passed:=passed||jsonb_build_array('category edit, revision conflict, and atomic ordering');
+  result:=public.timefit_food_admin_command(org,'supplier.save',jsonb_build_object('name',prefix||' supplier','notes',E'first\nsecond'),gen_random_uuid());supplier:=(result->>'id')::uuid;
+  perform public.timefit_food_admin_command(org,'supplier.save',jsonb_build_object('id',supplier,'revision','0','name',prefix||' supplier edited','contact','업무 연락처','notes',E'first\nsecond'),gen_random_uuid());
+  result:=public.timefit_food_admin_command(org,'location.save',jsonb_build_object('name',prefix||' location'),gen_random_uuid());location:=(result->>'id')::uuid;
+  result:=public.timefit_food_admin_command(org,'location.save',jsonb_build_object('name',prefix||' location two'),gen_random_uuid());location2:=(result->>'id')::uuid;
+  passed:=passed||jsonb_build_array('supplier add/edit with multiline notes; two locations created');
+  saved_payload:=jsonb_build_object('name',prefix||' material','kind','raw','baseUnit','g','yieldPercent','80','price',jsonb_build_object('amount','10000','quantity','1000','taxBasis','gross'));
+  result:=public.timefit_food_admin_command(org,'item.save',saved_payload,gen_random_uuid());material:=(result->>'id')::uuid;
+  saved_payload:=jsonb_build_object('name',prefix||' menu','kind','menu','baseUnit','portion','categoryId',cat,'sellingPrice','20000','taxType','unknown','recipe',jsonb_build_object('outputQuantity','1','lines',jsonb_build_array(jsonb_build_object('itemId',material,'quantity','100','unit','g','quantityBasis','EP','expectedItemRevision','0'))));
+  result:=public.timefit_food_admin_command(org,'item.save',saved_payload,gen_random_uuid());menu:=(result->>'id')::uuid;
+  snap:=public.timefit_food_admin_workspace(org);select value into entry from jsonb_array_elements(snap->'items') where value->>'id'=menu::text;recipe_id:=(entry->>'recipeVersionId')::uuid;
+  assert exists(select 1 from jsonb_array_elements(snap->'recipeVersions') r where r->>'id'=recipe_id::text and r->>'status'='published');
+  perform public.timefit_food_admin_command(org,'item.move',jsonb_build_object('id',menu,'revision','0','categoryId',cat2),gen_random_uuid());
+  perform public.timefit_food_admin_command(org,'category.save',jsonb_build_object('id',cat2,'revision','1','name',prefix||' category two','status','archived'),gen_random_uuid());
+  snap:=public.timefit_food_admin_workspace(org);select value into entry from jsonb_array_elements(snap->'items') where value->>'id'=menu::text;assert entry->'categoryId'='null'::jsonb;
+  passed:=passed||jsonb_build_array('material price/yield, published menu recipe, category move and archive-to-uncategorized');
+  begin perform public.timefit_food_admin_command(org,'item.save',jsonb_build_object('id',material,'revision','0','name','unit change','kind','raw','baseUnit','mL'),gen_random_uuid());raise exception 'EXPECTED_UNIT_LOCK';exception when others then if sqlerrm<>'ITEM_UNIT_OR_KIND_REQUIRES_NEW_ITEM' then raise;end if;end;
+  begin perform public.timefit_food_admin_command(org,'item.save',saved_payload||jsonb_build_object('id',menu,'revision',entry->>'revision','recipe',jsonb_build_object('outputQuantity','1','lines',jsonb_build_array(jsonb_build_object('itemId',menu,'quantity','1','unit','portion','quantityBasis','output')))),gen_random_uuid());raise exception 'EXPECTED_RECIPE_SELF_REFERENCE';exception when others then if sqlerrm<>'RECIPE_COMPONENT_INVALID' then raise;end if;end;
+  passed:=passed||jsonb_build_array('referenced item unit is immutable; self-referencing recipe denied atomically');
+
+  snap:=public.timefit_food_admin_workspace(org);
+  result:=public.timefit_food_admin_command(org,'count.save',jsonb_build_object('locationId',location,'countKind','opening','countedAt',clock_timestamp(),'capturedLedgerSequence',snap->>'ledgerSequence','lines',jsonb_build_array(jsonb_build_object('itemId',material,'lotId',null,'condition','available','quantity','0'))),gen_random_uuid());count_id:=(result->>'id')::uuid;
+  perform public.timefit_food_admin_command(org,'count.apply',jsonb_build_object('id',count_id,'revision','0'),gen_random_uuid());
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert stock->'items'->0->>'bookQuantity'='0.00000000';
+  passed:=passed||jsonb_build_array('opening physical count accepts and posts confirmed zero');
+  saved_payload:=jsonb_build_object('supplierId',supplier,'locationId',location,'documentNumber',prefix||' invoice','documentDate',to_char(clock_timestamp(),'YYYY-MM-DD'),'taxBasis','gross','lines',jsonb_build_array(jsonb_build_object('itemId',material,'quantity','1000','amount','10000')));
+  result:=public.timefit_food_admin_command(org,'purchase.save',saved_payload,gen_random_uuid());purchase:=(result->>'id')::uuid;
+  perform public.timefit_food_admin_command(org,'purchase.save',saved_payload||jsonb_build_object('id',purchase,'revision','0','notes','draft edited'),gen_random_uuid());
+  perform public.timefit_food_admin_command(org,'purchase.confirm',jsonb_build_object('id',purchase,'revision','1'),gen_random_uuid());
+  begin perform public.timefit_food_admin_command(org,'purchase.save',saved_payload||jsonb_build_object('id',purchase,'revision','2'),gen_random_uuid());raise exception 'EXPECTED_IMMUTABLE';exception when others then if sqlerrm<>'CONFIRMED_IMMUTABLE' then raise;end if;end;
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'bookQuantity')::numeric=0;
+  passed:=passed||jsonb_build_array('purchase add/edit/confirm changes price only; confirmed document cannot be overwritten');
+  snap:=public.timefit_food_admin_workspace(org);select value into entry from jsonb_array_elements(snap->'items') where value->>'id'=menu::text;
+  begin perform public.timefit_food_admin_command(org,'item.save',jsonb_build_object('id',menu,'revision',entry->>'revision','name','stale recipe','kind','menu','baseUnit','portion','recipe',jsonb_build_object('outputQuantity','1','lines',jsonb_build_array(jsonb_build_object('itemId',material,'quantity','100','unit','g','quantityBasis','EP','expectedItemRevision','0')))),gen_random_uuid());raise exception 'EXPECTED_INGREDIENT_REVISION';exception when others then if sqlerrm<>'REVISION_CONFLICT' then raise;end if;end;
+  passed:=passed||jsonb_build_array('purchase price changes invalidate an older ingredient/recipe preview');
+
+  snap:=public.timefit_food_admin_workspace(org);select value->'lines'->0 into entry from jsonb_array_elements(snap->'purchases') where value->>'id'=purchase::text;line_id:=(entry->>'id')::uuid;
+  saved_payload:=jsonb_build_object('id',purchase,'revision','2','locationId',location,'deliveryNumber',prefix||' partial one','lines',jsonb_build_array(jsonb_build_object('purchaseLineId',line_id,'quantity','600')));
+  request:=gen_random_uuid();perform public.timefit_food_admin_command(org,'purchase.receive',saved_payload,request);again:=public.timefit_food_admin_command(org,'purchase.receive',saved_payload,request);assert (again->>'replayed')::boolean;
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'bookQuantity')::numeric=600;
+  begin perform public.timefit_food_admin_command(org,'purchase.receive',saved_payload,gen_random_uuid());raise exception 'EXPECTED_DELIVERY_UNIQUE';exception when unique_violation then null;end;
+  begin perform public.timefit_food_admin_command(org,'purchase.receive',saved_payload||jsonb_build_object('deliveryNumber',prefix||' over','lines',jsonb_build_array(jsonb_build_object('purchaseLineId',line_id,'quantity','401'))),gen_random_uuid());raise exception 'EXPECTED_OVER_RECEIPT';exception when others then if sqlerrm<>'RECEIPT_QUANTITY_EXCEEDED' then raise;end if;end;
+  perform public.timefit_food_admin_command(org,'purchase.receive',saved_payload||jsonb_build_object('deliveryNumber',prefix||' partial two','lines',jsonb_build_array(jsonb_build_object('purchaseLineId',line_id,'quantity','400'))),gen_random_uuid());
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'bookQuantity')::numeric=1000;
+  passed:=passed||jsonb_build_array('partial receipts post 600+400 exactly; replay, duplicate delivery, and over-receipt blocked');
+
+  snap:=public.timefit_food_admin_workspace(org);
+  select jsonb_agg(jsonb_build_object('itemId',material,'lotId',l->>'lotId','condition',l->>'condition','quantity',l->>'quantity')) into lines from jsonb_array_elements(snap->'lots') l where l->>'itemId'=material::text and l->>'locationId'=location::text and (l->>'quantity')::numeric<>0;
+  result:=public.timefit_food_admin_command(org,'count.save',jsonb_build_object('locationId',location,'countKind','cycle','countedAt',clock_timestamp(),'capturedLedgerSequence',snap->>'ledgerSequence','lines',lines),gen_random_uuid());count_id:=(result->>'id')::uuid;
+  perform public.timefit_food_admin_command(org,'stock.consume',jsonb_build_object('itemId',material,'locationId',location,'quantity','100','reason','조리 사용'),gen_random_uuid());
+  perform public.timefit_food_admin_command(org,'count.apply',jsonb_build_object('id',count_id,'revision','0'),gen_random_uuid());
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'bookQuantity')::numeric=900;
+  passed:=passed||jsonb_build_array('cycle count keeps later consumption and preserves the count watermark');
+  snap:=public.timefit_food_admin_workspace(org);
+  select jsonb_agg(jsonb_build_object('itemId',material,'lotId',l->>'lotId','condition',l->>'condition','quantity','600')) into lines from jsonb_array_elements(snap->'lots') l where l->>'itemId'=material::text and l->>'locationId'=location::text and (l->>'quantity')::numeric<>0;
+  result:=public.timefit_food_admin_command(org,'count.save',jsonb_build_object('locationId',location,'countKind','cycle','countedAt',clock_timestamp(),'capturedLedgerSequence',snap->>'ledgerSequence','lines',lines),gen_random_uuid());
+  perform public.timefit_food_admin_command(org,'count.apply',jsonb_build_object('id',result->>'id','revision','0'),gen_random_uuid());
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'bookQuantity')::numeric=1200;
+  passed:=passed||jsonb_build_array('cycle count applies per-lot physical differences');
+  result:=public.timefit_food_admin_command(org,'item.save',jsonb_build_object('name',prefix||' prep','kind','prep','baseUnit','g','recipe',jsonb_build_object('outputQuantity','100','lines',jsonb_build_array(jsonb_build_object('itemId',material,'quantity','50','unit','g','quantityBasis','AP','expectedItemRevision','1'),jsonb_build_object('itemId',material,'quantity','50','unit','g','quantityBasis','AP','expectedItemRevision','1')))),gen_random_uuid());prep:=(result->>'id')::uuid;
+  snap:=public.timefit_food_admin_workspace(org);select (value->>'recipeVersionId')::uuid into recipe_id from jsonb_array_elements(snap->'items') where value->>'id'=prep::text;
+  result:=public.timefit_food_admin_command(org,'count.save',jsonb_build_object('locationId',location,'countKind','opening','countedAt',clock_timestamp(),'capturedLedgerSequence',snap->>'ledgerSequence','lines',jsonb_build_array(jsonb_build_object('itemId',prep,'lotId',null,'condition','available','quantity','0'))),gen_random_uuid());
+  perform public.timefit_food_admin_command(org,'count.apply',jsonb_build_object('id',result->>'id','revision','0'),gen_random_uuid());
+  saved_payload:=jsonb_build_object('itemId',prep,'locationId',location,'recipeVersionId',recipe_id,'quantity','700','reason','프렙 생산');request:=gen_random_uuid();
+  perform public.timefit_food_admin_command(org,'stock.produce',saved_payload,request);again:=public.timefit_food_admin_command(org,'stock.produce',saved_payload,request);assert (again->>'replayed')::boolean;
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'bookQuantity')::numeric=500;
+  stock:=public.timefit_food_stock_quantities(org,location,prep);assert (stock->'items'->0->>'bookQuantity')::numeric=700;
+  begin perform public.timefit_food_admin_command(org,'stock.produce',saved_payload||jsonb_build_object('quantity','100000'),gen_random_uuid());raise exception 'EXPECTED_SHORTAGE';exception when others then if sqlerrm<>'STOCK_INSUFFICIENT' then raise;end if;end;
+  passed:=passed||jsonb_build_array('production sums duplicate ingredient lines across lots, posts one batch, and denies shortage');
+
+  snap:=public.timefit_food_admin_workspace(org);
+  result:=public.timefit_food_admin_command(org,'count.save',jsonb_build_object('locationId',location2,'countKind','opening','countedAt',clock_timestamp(),'capturedLedgerSequence',snap->>'ledgerSequence','lines',jsonb_build_array(jsonb_build_object('itemId',material,'lotId',null,'condition','available','quantity','0'))),gen_random_uuid());
+  perform public.timefit_food_admin_command(org,'count.apply',jsonb_build_object('id',result->>'id','revision','0'),gen_random_uuid());
+  perform public.timefit_food_admin_command(org,'stock.transfer',jsonb_build_object('itemId',material,'locationId',location,'destinationId',location2,'quantity','200','reason','위치 이동'),gen_random_uuid());
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'bookQuantity')::numeric=300;
+  stock:=public.timefit_food_stock_quantities(org,location2,material);assert (stock->'items'->0->>'bookQuantity')::numeric=200;
+  perform public.timefit_food_admin_command(org,'stock.waste',jsonb_build_object('itemId',material,'locationId',location2,'quantity','50','reason','파손'),gen_random_uuid());
+  stock:=public.timefit_food_stock_quantities(org,location2,material);assert (stock->'items'->0->>'bookQuantity')::numeric=150;
+  passed:=passed||jsonb_build_array('location transfer conserves quantity and waste creates a separate debit');
+  begin perform public.timefit_food_admin_command(org,'item.archive',jsonb_build_object('id',material,'revision','1','status','archived'),gen_random_uuid());raise exception 'EXPECTED_STOCK_ARCHIVE';exception when others then if sqlerrm<>'ITEM_STOCK_REMAINS' then raise;end if;end;
+  begin perform public.timefit_food_admin_command(org,'location.save',jsonb_build_object('id',location,'revision','0','name','hidden stock','status','archived'),gen_random_uuid());raise exception 'EXPECTED_LOCATION_ARCHIVE';exception when others then if sqlerrm<>'LOCATION_STOCK_REMAINS' then raise;end if;end;
+  passed:=passed||jsonb_build_array('nonzero stock prevents item and location archival');
+  snap:=public.timefit_food_admin_workspace(org);select value into entry from jsonb_array_elements(snap->'policies') where value->>'itemId'=material::text and value->>'locationId'=location::text;
+  perform public.timefit_food_admin_command(org,'policy.save',jsonb_build_object('itemId',material,'locationId',location,'revision',entry->>'revision','safetyQuantity','500','status','active'),gen_random_uuid());
+  stock:=public.timefit_food_stock_quantities(org,location,material);assert (stock->'items'->0->>'safetyQuantity')::numeric=500 and (stock->'items'->0->>'usableQuantity')::numeric=300;
+  passed:=passed||jsonb_build_array('safety threshold update leaves quantities intact');
+
+  result:=public.timefit_food_admin_command(org,'toss.import','{}',gen_random_uuid());initial_import:=(result->>'added')::integer;assert initial_import>0;
+  snap:=public.timefit_food_admin_workspace(org);select value into entry from jsonb_array_elements(snap->'items') where value->>'sourceKind'='toss' limit 1;
+  perform public.timefit_food_admin_command(org,'item.save',jsonb_build_object('id',entry->>'id','revision',entry->>'revision','name',prefix||' manual name','kind','menu','baseUnit','portion','categoryId',entry->'categoryId','sellingPrice','12345','taxType','unknown'),gen_random_uuid());
+  result:=public.timefit_food_admin_command(org,'toss.import','{}',gen_random_uuid());assert (result->>'added')::integer=0 and (result->>'skipped')::integer=initial_import;
+  snap:=public.timefit_food_admin_workspace(org);select value into again from jsonb_array_elements(snap->'items') where value->>'id'=entry->>'id';assert again->>'name'=prefix||' manual name' and (again->'sale'->>'grossPrice')::numeric=12345;
+  passed:=passed||jsonb_build_array('Toss imports real categories and does not overwrite manual edits on a repeated import');
+  begin perform public.timefit_food_admin_workspace(gen_random_uuid());raise exception 'EXPECTED_TENANT_DENIAL';exception when others then if sqlerrm<>'SCOPE_FORBIDDEN' then raise;end if;end;
+  begin perform public.timefit_food_admin_command(gen_random_uuid(),'settings.activate','{}',gen_random_uuid());raise exception 'EXPECTED_TENANT_DENIAL';exception when others then if sqlerrm<>'SCOPE_FORBIDDEN' then raise;end if;end;
+  begin execute 'select 1 from public.timefit_user_food_items limit 1';raise exception 'EXPECTED_RAW_DENIAL';exception when insufficient_privilege then null;end;
+  begin perform timefit_food_private.admin_item(org,'{}');raise exception 'EXPECTED_HELPER_DENIAL';exception when insufficient_privilege then null;end;
+  perform set_config('request.jwt.claim.sub','',true);
+  begin perform public.timefit_food_admin_workspace(org);raise exception 'EXPECTED_ANONYMOUS_DENIAL';exception when others then if sqlerrm<>'AUTH_REQUIRED' then raise;end if;end;
+  perform set_config('request.jwt.claim.sub',actor::text,true);
+  passed:=passed||jsonb_build_array('cross-tenant, raw table, internal helper, and anonymous calls denied');
+  perform set_config('timefit_food.uat_result',jsonb_build_object('passed',jsonb_array_length(passed),'cases',passed,'rolledBackByRunner',true,'claimFixtureOnly',true,'tossMenusObserved',initial_import)::text,true);
+end $$;
