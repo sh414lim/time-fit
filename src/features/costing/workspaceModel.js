@@ -16,6 +16,14 @@ export function canSeeCostingNavigation(context) {
     && context.managementAccount?.status === 'active' && context.managementAccount.permissions?.includes('stock.view'));
 }
 
+export function canManageCosting(context) {
+  if(!context?.session?.user?.id||!context.membership?.organization_id)return false;
+  const owner=context.membership.timefit_user_organizations?.owner_id;
+  if(owner===context.session.user.id)return true;
+  if(context.managementAccount)return false;
+  return context.membership.role==='manager'||(!owner&&context.isOrganizationOwner===true);
+}
+
 const FLAGS = new Set(['OPENING_UNKNOWN','NEGATIVE_BALANCE','HELD_QUANTITY','EXPIRED_QUANTITY','TRACKING_PAUSED','SOURCE_INCOMPLETE_OR_UNCONFIGURED']);
 const UUID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const id = value => { if (typeof value !== 'string' || !UUID.test(value)) throw new Error('invalid_id'); return value; };
