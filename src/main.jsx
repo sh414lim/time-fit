@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { openPayrollPrintView } from './payrollPdf';
 import { downloadPayrollWorkbook } from './payrollExcel';
+import { preparePayrollDraftRequest, payrollDraftSaveMessage } from './payrollDraftSave.js';
 import { scheduledPayroll } from './payrollComparison';
 import { attendanceMinutes, clockMinutes, attendanceMinuteOnWorkDate, payableAttendanceMinutes } from './payrollAttendance';
 import { openAttendanceComparisonPrintView } from './attendanceComparisonPdf';
@@ -4954,6 +4955,10 @@ function Payroll({
       ? `payroll:${accountId}:${organizationId}:${month}`
       : null;
   const initialSnapshot = useRef(readViewCache(cacheKey));
+  const [workspaceKey, setWorkspaceKey] = useState(initialSnapshot.current ? cacheKey : null);
+  const currentPayrollKey = useRef(cacheKey);
+  currentPayrollKey.current = cacheKey;
+  const pendingDraftRequest = useRef(null);
   const [workspace, setWorkspace] = useState(
     initialSnapshot.current?.workspace || {
       contracts: [],
@@ -4973,32 +4978,39 @@ function Payroll({
     };
   };
   const refresh = () => {
-    if (!organizationId) return;
+    if (!organizationId || !cacheKey || currentPayrollKey.current !== cacheKey) return;
     setLoading(true);
     Promise.all([
       loadPayrollWorkspace(organizationId, month),
       loadWorkforce(organizationId),
     ])
       .then(([nextWorkspace, workforce]) => {
+        if (currentPayrollKey.current !== cacheKey) return;
         writeViewCache(cacheKey, {
           workspace: nextWorkspace,
           source: workforce,
         });
+        setWorkspaceKey(cacheKey);
         setWorkspace(nextWorkspace);
         setSource(workforce);
       })
-      .catch((error) =>
-        setMessage(error.message || "급여 데이터를 불러오지 못했습니다."),
-      )
-      .finally(() => setLoading(false));
+      .catch((error) => {
+        if (currentPayrollKey.current === cacheKey)
+          setMessage(error.message || "급여 데이터를 불러오지 못했습니다.");
+      })
+      .finally(() => {
+        if (currentPayrollKey.current === cacheKey) setLoading(false);
+      });
   };
   useEffect(() => {
     const cached = readViewCache(cacheKey);
     if (cached) {
+      setWorkspaceKey(cacheKey);
       setWorkspace(cached.workspace);
       setSource(cached.source);
       setLoading(false);
     } else {
+      setWorkspaceKey(null);
       setWorkspace({ contracts: [], draft: null, lines: [] });
       setSource(null);
       refresh();
@@ -5230,12 +5242,19 @@ function Payroll({
   const saveDraft = async () => {
     if (!canManage)
       return setMessage("급여 관리 권한이 필요합니다.");
+    if (pendingDraftRequest.current?.inFlight) return;
+    if (!cacheKey || workspaceKey !== cacheKey || loading)
+      return setMessage("급여 데이터를 다시 불러온 후 저장해 주세요.");
+    const request = { inFlight: true, previous: pendingDraftRequest.current?.previous };
+    pendingDraftRequest.current = request;
     setBusy(true);
     try {
       await authorizeWrite?.();
-      await savePayrollDraft({
+      if (currentPayrollKey.current !== cacheKey) return;
+      request.previous = preparePayrollDraftRequest(request.previous, {
         organizationId,
         settlementMonth: month,
+        expectedUpdatedAt: workspace.draft?.updated_at ?? null,
         lines: payrollVisibleRows.map((row) => ({
           staff_id: row.staffId,
           pay_type: row.payType,
@@ -5255,11 +5274,20 @@ function Payroll({
                   : "등록 월급 계약 기준(시급 미적용)",
         })),
       });
+      await savePayrollDraft(request.previous.input);
+      request.previous = null;
+      if (currentPayrollKey.current !== cacheKey) return;
       setMessage(`${month} 급여 초안을 저장했어요.`);
       refresh();
     } catch (error) {
-      setMessage(error.message || "급여 초안을 저장하지 못했습니다.");
+      if (currentPayrollKey.current !== cacheKey) return;
+      if (error?.message === "payroll_draft_changed") {
+        request.previous = null;
+        refresh();
+      }
+      setMessage(payrollDraftSaveMessage(error));
     } finally {
+      request.inFlight = false;
       setBusy(false);
     }
   };
