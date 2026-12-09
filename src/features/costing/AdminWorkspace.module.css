@@ -24,6 +24,7 @@
 @media(max-width:360px){.menuRow>.rowActions{flex-basis:100%;justify-content:flex-end}.actions{gap:7px}.actions>.primary,.actions>.secondary{padding:9px 10px;font-size:12px}.dialog{max-width:calc(100vw - 12px);width:calc(100vw - 12px)}.dialog form,.dialogBody{padding-left:12px;padding-right:12px}}
 
 /* Brand accent stays #3182f6; filled actions use a readable white-text blue. */
+.dialog .costPreview{position:static}
 .workspace :is(.primary,.secondary,.textButton),.dialog :is(.primary,.secondary,.textButton){font-size:13px;font-weight:650;font-family:inherit}
 .workspace .primary,.dialog .primary{background:#246fd8;border-color:#246fd8;color:#fff}
 @media(max-width:780px){.lineGrid>.field:not(:first-child){grid-column:1/-1}}
