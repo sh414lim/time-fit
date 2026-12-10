@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { openPayrollPrintView } from './payrollPdf';
-import { downloadPayrollWorkbook } from './payrollExcel';
+import { buildPayrollWorkbook, downloadPayrollExcelFile } from './payrollExcel';
 import { preparePayrollDraftRequest, payrollDraftSaveMessage } from './payrollDraftSave.js';
 import { scheduledPayroll } from './payrollComparison';
 import { attendanceMinutes, clockMinutes, attendanceMinuteOnWorkDate, payableAttendanceMinutes } from './payrollAttendance';
@@ -4948,6 +4948,7 @@ function Payroll({
   initialMonth,
   onOpenAttendance,
   organizationId,
+  organizationName,
   accountId,
 }) {
   const [month, setMonth] = useState(initialMonth || todayKey.slice(0, 7));
@@ -5209,6 +5210,11 @@ function Payroll({
             return {
               staffId: row.staffId,
               date: record.work_date,
+              attendanceId: record.id,
+              scheduleStart: schedule?.starts_at ?? null,
+              scheduleEnd: schedule?.ends_at ?? null,
+              checkIn: record.checked_in_at,
+              checkOut: record.checked_out_at,
               shiftName: schedule?.shift_name || "스케줄 없음",
               scheduledTime: schedule
                 ? `${String(schedule.starts_at).slice(0, 5)}~${String(schedule.ends_at).slice(0, 5)}`
@@ -5322,13 +5328,40 @@ function Payroll({
       setBusy(false);
     }
   };
-  const downloadExcel = async () => {
+  const canExportPayroll = Boolean(
+    cacheKey && workspaceKey === cacheKey && !loading && orderedComparisonRows.length,
+  );
+  const downloadExcel = async (detailed = false) => {
+    if (!canExportPayroll || busy) return;
     setBusy(true);
     try {
-      await downloadPayrollWorkbook({ rows: orderedComparisonRows, month, savedDraft: Boolean(workspace.draft) });
-      setMessage("급여 형태별 엑셀 파일을 만들었어요.");
+      const input = {
+        rows: orderedComparisonRows,
+        month,
+        savedDraft: Boolean(workspace.draft),
+      };
+      let bytes;
+      if (detailed) {
+        const { payrollDraftExcel } = await import('./payrollDetailExcel');
+        bytes = await payrollDraftExcel({
+          ...input,
+          siteName: organizationName,
+          staff: source?.staff,
+          details: payrollDetails,
+        });
+      } else {
+        const workbook = await buildPayrollWorkbook(input);
+        bytes = await workbook.xlsx.writeBuffer();
+      }
+      if (currentPayrollKey.current !== cacheKey) return;
+      const fileName = detailed
+        ? `timefit-급여명세-초안-${month}.xlsx`
+        : `timefit-payroll-${month}.xlsx`;
+      downloadPayrollExcelFile(bytes, fileName);
+      setMessage(detailed ? "급여 상세 엑셀 파일을 만들었어요." : "급여 형태별 엑셀 파일을 만들었어요.");
     } catch (error) {
-      setMessage(error.message || "엑셀 파일을 만들지 못했습니다.");
+      if (currentPayrollKey.current === cacheKey)
+        setMessage(error.message || "엑셀 파일을 만들지 못했습니다.");
     } finally {
       setBusy(false);
     }
@@ -5449,10 +5482,17 @@ function Payroll({
           </button>
           <button
             className="outline"
-            disabled={busy || !payrollVisibleRows.length}
-            onClick={downloadExcel}
+            disabled={busy || !canExportPayroll}
+            onClick={() => downloadExcel()}
           >
-            {busy ? "엑셀 생성 중…" : "엑셀 다운로드 (.xlsx)"}
+            엑셀 다운로드 (.xlsx)
+          </button>
+          <button
+            className="outline"
+            disabled={busy || !canExportPayroll}
+            onClick={() => downloadExcel(true)}
+          >
+            급여 상세 엑셀 (.xlsx)
           </button>
         </div>
       </section>
@@ -10174,6 +10214,7 @@ function App() {
         </button>
         <Payroll
           organizationId={authContext.membership?.organization_id}
+          organizationName={authContext.membership?.timefit_user_organizations?.name}
           accountId={authContext.session?.user?.id}
           initialMonth={navigationContext.month}
           onOpenAttendance={
