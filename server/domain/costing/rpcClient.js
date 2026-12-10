@@ -1,8 +1,9 @@
+import { PROCUREMENT_ERRORS } from '../../../shared/costing/procurement.js';
 import { CostingError } from '../../../shared/costing/decimal.js';
 import { uuid } from './contracts.js';
 import { organizationAccess } from './auth.js';
 
-const USER_READ_RPCS = new Set(['timefit_food_module_settings','timefit_food_stock_quantities','timefit_food_test_menu_estimates','timefit_food_admin_workspace','timefit_food_admin_command','timefit_food_sales_usage','timefit_food_welstory']);
+const USER_READ_RPCS = new Set(['timefit_food_procurement_read','timefit_food_procurement_command','timefit_food_admin_workspace_at_location','timefit_food_module_settings','timefit_food_stock_quantities','timefit_food_test_menu_estimates','timefit_food_admin_workspace','timefit_food_admin_command','timefit_food_sales_usage','timefit_food_welstory']);
 const rpcErrors = Object.freeze({
   AUTH_REQUIRED: 'SESSION_REQUIRED', STOCK_SCOPE_FORBIDDEN: 'SCOPE_FORBIDDEN',
   SCOPE_FORBIDDEN: 'SCOPE_FORBIDDEN', FEATURE_NOT_ENABLED: 'FEATURE_NOT_ENABLED',
@@ -33,7 +34,7 @@ export function createCostingGateway({ supabaseUrl, serviceKey, fetchImpl = glob
     if (!response.ok) {
       if(result?.code==='PGRST202'&&path==='/rest/v1/rpc/timefit_food_welstory')throw new CostingError('WELSTORY_SETUP_REQUIRED','자료 저장 연결을 준비하고 있습니다. 응답 자료 미리보기는 사용할 수 있습니다.');
       if (authRequest && [401,403].includes(response.status)) throw new CostingError('SESSION_REQUIRED', '로그인이 필요합니다.');
-      const commandCodes=new Set(['WELSTORY_INPUT_INVALID','WELSTORY_MAPPING_CONFLICT','WELSTORY_SNAPSHOT_CONFLICT','WELSTORY_RETURN_REVIEW_REQUIRED','WELSTORY_UNIT_REVIEW_REQUIRED','WELSTORY_SOURCE_FIXED','INVALID_INPUT','REVISION_CONFLICT','IDEMPOTENCY_INPUT_CONFLICT','NOT_FOUND','CONFIRMED_IMMUTABLE','ITEM_STOCK_REMAINS','LOCATION_STOCK_REMAINS','CATEGORY_INVALID','SUPPLIER_INVALID','LOCATION_INVALID','ITEM_INVALID','LOCATION_OR_ITEM_INVALID','EVIDENCE_INVALID','YIELD_INVALID','PRICE_BASIS_REQUIRED','RECIPE_COMPONENT_INVALID','UNIT_CONVERSION_MISSING','PURCHASE_CONFIRM_REQUIRED','RECEIPT_QUANTITY_EXCEEDED','EXPIRY_INVALID','STOCK_OPENING_REQUIRED','STOCK_INSUFFICIENT','STOCK_OPENING_REQUIRED_OR_INSUFFICIENT','STOCK_COUNT_COVERAGE_REQUIRED','STOCK_COUNT_LOT_OMITTED','STOCK_COUNT_BASELINE_STALE','STOCK_COUNT_SEQUENCE_INVALID','STOCK_COUNT_WATERMARK_INVALID','STOCK_COUNT_BASELINE_MISMATCH','STOCK_COUNT_REVISION_CONFLICT','COUNT_TIME_INVALID','STOCK_PERIOD_LOCKED','STOCK_LATE_MOVE_REQUIRES_RECONCILIATION','STOCK_BEFORE_CUTOVER_OR_POLICY_PAUSED','STOCK_UNUSABLE_LOT','LOT_INVALID','COMMAND_UNSUPPORTED']);
+      const commandCodes=new Set([...Object.keys(PROCUREMENT_ERRORS),'WELSTORY_INPUT_INVALID','WELSTORY_MAPPING_CONFLICT','WELSTORY_SNAPSHOT_CONFLICT','WELSTORY_RETURN_REVIEW_REQUIRED','WELSTORY_UNIT_REVIEW_REQUIRED','WELSTORY_SOURCE_FIXED','INVALID_INPUT','REVISION_CONFLICT','IDEMPOTENCY_INPUT_CONFLICT','NOT_FOUND','CONFIRMED_IMMUTABLE','ITEM_STOCK_REMAINS','LOCATION_STOCK_REMAINS','CATEGORY_INVALID','SUPPLIER_INVALID','LOCATION_INVALID','ITEM_INVALID','LOCATION_OR_ITEM_INVALID','EVIDENCE_INVALID','YIELD_INVALID','PRICE_BASIS_REQUIRED','RECIPE_COMPONENT_INVALID','UNIT_CONVERSION_MISSING','PURCHASE_CONFIRM_REQUIRED','RECEIPT_QUANTITY_EXCEEDED','EXPIRY_INVALID','STOCK_OPENING_REQUIRED','STOCK_INSUFFICIENT','STOCK_OPENING_REQUIRED_OR_INSUFFICIENT','STOCK_COUNT_COVERAGE_REQUIRED','STOCK_COUNT_LOT_OMITTED','STOCK_COUNT_BASELINE_STALE','STOCK_COUNT_SEQUENCE_INVALID','STOCK_COUNT_WATERMARK_INVALID','STOCK_COUNT_BASELINE_MISMATCH','STOCK_COUNT_REVISION_CONFLICT','COUNT_TIME_INVALID','STOCK_PERIOD_LOCKED','STOCK_LATE_MOVE_REQUIRES_RECONCILIATION','STOCK_BEFORE_CUTOVER_OR_POLICY_PAUSED','STOCK_UNUSABLE_LOT','LOT_INVALID','COMMAND_UNSUPPORTED']);
       const dbCode=commandCodes.has(result?.message)?result.message:result?.code==='23505'?'ALREADY_EXISTS':result?.code==='23503'?'REFERENCE_CONFLICT':['23514','23502','22P02','22003','22007','22008'].includes(result?.code)?'INVALID_INPUT':null;
       if(dbCode)throw new CostingError(dbCode,'관리 요청을 확인해 주세요.');
       const code = rpcErrors[result?.message];
@@ -49,6 +50,7 @@ export function createCostingGateway({ supabaseUrl, serviceKey, fetchImpl = glob
     return result;
   };
   return Object.freeze({
+    async supplierWorker(action,payload) { return readJson('/rest/v1/rpc/timefit_food_supplier_worker',{token:serviceKey,method:'POST',body:{p_action:action,p_payload:payload}}); },
     async authenticate(token) {
       const result = await readJson('/auth/v1/user', { token, authRequest: true });
       try { return Object.freeze({ userId: uuid(result?.id, 'userId'), token }); }

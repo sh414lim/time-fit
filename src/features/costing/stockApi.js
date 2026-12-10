@@ -24,7 +24,7 @@ export function createStockApi({ getAccessToken, fetchImpl = globalThis.fetch, t
   const request = async (path, organizationId, body, filters = {}) => {
     if (!organizationId) throw new StockApiError('ORGANIZATION_REQUIRED', '사업장을 선택해 주세요.', 400);
     const query = new URLSearchParams({ organizationId });
-    if (!filters || typeof filters !== 'object' || Array.isArray(filters) || Object.entries(filters).some(([key, value]) => !['locationId','itemId','path','from','to'].includes(key) || typeof value !== 'string' || !value)) throw new StockApiError('INVALID_INPUT', '조회 조건을 확인해 주세요.', 400);
+    if (!filters || typeof filters !== 'object' || Array.isArray(filters) || Object.entries(filters).some(([key, value]) => !['locationId','itemId','supplierId','dateFrom','dateTo','documentId','runId','limit','offset','path','from','to'].includes(key) || typeof value !== 'string' || !value)) throw new StockApiError('INVALID_INPUT', '조회 조건을 확인해 주세요.', 400);
     for (const [key, value] of Object.entries(filters)) query.set(key, value);
     const controller = new AbortController(); let timer;
     const perform = async () => {
@@ -56,7 +56,9 @@ export function createStockApi({ getAccessToken, fetchImpl = globalThis.fetch, t
     uploadImage: (organizationId,file) => request('image',organizationId,{file}),
     signImage: (organizationId,path) => request('image',organizationId,undefined,{path}),
     getSalesUsage: (organizationId,from,to) => request('sales-usage',organizationId,undefined,{from,to}),
-    getAdminWorkspace: organizationId => request('admin',organizationId),
+    getAdminWorkspace: (organizationId,locationId) => request('admin',organizationId,undefined,locationId?{locationId}:{}),
+    procurementRead: (organizationId,path,filters) => request(path,organizationId,undefined,filters),
+    procurementCommand: (organizationId,path,command) => request(path,organizationId,command),
     getWelstorySources: organizationId => request('welstory',organizationId),
     welstoryCommand: (organizationId,command) => request('welstory',organizationId,command),
     adminCommand: (organizationId,command) => request('admin',organizationId,normalizeAdminCommand(command)),

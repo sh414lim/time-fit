@@ -29,7 +29,7 @@ export function createCostingAdminHandler({gatewayFactory=costingGatewayFromEnvi
     try{
       const token=bearerToken(req),gateway=gatewayFactory();let organizationId,command;
       if(req.method==='GET'){
-        if(Object.keys(req.query||{}).some(k=>!['route','organizationId'].includes(k)))throw new CostingError('INVALID_INPUT','');
+        if(Object.keys(req.query||{}).some(k=>!['route','organizationId','locationId'].includes(k)))throw new CostingError('INVALID_INPUT','');
         organizationId=uuid(scalar(req.query?.organizationId,'organizationId'));
       }else{
         const body=req.body;
@@ -39,7 +39,8 @@ export function createCostingAdminHandler({gatewayFactory=costingGatewayFromEnvi
       const auth=await gateway.authenticate(token),access=await gateway.organizationAccess(auth,organizationId);
       if(!access.isOrganizationAdmin)throw new CostingError('SCOPE_FORBIDDEN','');
       if(req.method==='GET'){
-        const raw=await gateway.rpcAsUser(auth,'timefit_food_admin_workspace',{p_organization_id:organizationId});
+        const locationId=req.query?.locationId?uuid(scalar(req.query.locationId,'locationId')):null;
+        const raw=await gateway.rpcAsUser(auth,locationId?'timefit_food_admin_workspace_at_location':'timefit_food_admin_workspace',{p_organization_id:organizationId,...(locationId?{p_location_id:locationId}:{})});
         return res.status(200).json({ok:true,data:adminWorkspaceDto(raw,organizationId),requestId});
       }
       const raw=await gateway.rpcAsUser(auth,'timefit_food_admin_command',{p_organization_id:organizationId,p_action:command.action,p_payload:command.payload,p_request_id:command.requestId});
