@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { procurementCommand,procurementFilters,priceTrend } from '../shared/costing/procurement.js';
 import { createProcurementHandler } from '../server/api/_costing-procurement.js';
 import { createSupplierWorkerHandler,runSupplierJobs } from '../server/api/costing-supplier-worker.js';
-import { clearProcurementCache,procurementScope,writeProcurementCache,readProcurementCache } from '../src/features/costing/procurementCache.js';
+import { clearProcurementCache,procurementScope,writeProcurementCache,readProcurementCache,currentProcurementView } from '../src/features/costing/procurementCache.js';
 const org='00000000-0000-4000-8000-000000000001',id='00000000-0000-4000-8000-000000000002';
 const res=()=>({statusCode:200,headers:{},setHeader(k,v){this.headers[k]=v;},status(s){this.statusCode=s;return this;},json(v){this.body=v;return this;}});
 const row=(day,amount,extra={})=>({documentDate:day,purchaseLineId:day+amount,locationId:'A',supplierId:'S',itemId:'I',event:{amount,quantity:'100',businessDate:day,comparisonKey:'I:g:KRW:gross:manual'},...extra});
@@ -39,4 +39,12 @@ test('worker complete and retry use the same leased job and never post receipt o
 });
 test('cache is limited to twelve queries and clears when account/workplace changes',()=>{
  clearProcurementCache();procurementScope('user-A:org-A');for(let i=0;i<13;i++)writeProcurementCache(String(i),{n:i});assert.equal(readProcurementCache('0'),null);assert.equal(readProcurementCache('12').n,12);procurementScope('user-B:org-A');assert.equal(readProcurementCache('12'),null);
+});
+
+test('tab render cannot reuse a previous response shape, changed filter or tenant',()=>{
+ const entry={key:'prices:A:day1',data:{organizationId:org,rows:[]}};
+ assert.equal(currentProcurementView(entry,'stock:A:day1',org),null);
+ assert.equal(currentProcurementView(entry,'prices:A:day2',org),null);
+ assert.equal(currentProcurementView(entry,'prices:A:day1',id),null);
+ assert.equal(currentProcurementView(entry,'prices:A:day1',org),entry.data);
 });
