@@ -1,4 +1,4 @@
-const WORKSPACE_SECTIONS = new Set(['overview', 'ledger', 'evidence', 'cards', 'settlement']);
+const WORKSPACE_SECTIONS = new Set(['hub', 'overview', 'ledger', 'evidence', 'cards', 'settlement']);
 const REVIEW_STATUSES = new Set(['attention', 'processing', 'submitter_review', 'manager_review', 'change_requested', 'approved', 'failed']);
 
 const safeId = value => String(value || '').trim() || 'unknown';

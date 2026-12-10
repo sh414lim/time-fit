@@ -7,6 +7,7 @@ import '../src/feedback.css';
 import '../src/navigation.css';
 import '../src/leave-policy.css';
 import '../src/finance.css';
+import '../src/features/finance/granter-finance.css';
 import '../src/sheet.css';
 import '../src/auth.css';
 import '../src/staff-categories.css';
