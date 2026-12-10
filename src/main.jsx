@@ -2338,22 +2338,6 @@ function OperationalAlertPanel({ organizationId, onNavigate }) {
   );
 }
 
-function ManagerGroupTabs({ groupId, onChange, groups = managerMenuGroups }) {
-  return (
-    <nav className="manager-menu-groups" aria-label="관리자 대메뉴">
-      {groups.map((group) => (
-        <button
-          key={group.id}
-          className={groupId === group.id ? "active" : ""}
-          onClick={() => onChange(group)}
-        >
-          {group.label}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
 const CATEGORY_COLORS = [
   "#3182F6",
   "#00A86B",
@@ -9424,7 +9408,6 @@ function App() {
     employee: ["employeeHome"],
   });
   const visitedScreenScopeRef = useRef("");
-  const [managerGroup, setManagerGroup] = useState("operations");
   const [employees, setEmployees] = useState(supabase ? [] : defaultEmployees);
   const [schedules, setSchedules] = useState(
     supabase ? {} : initialScheduleByDate,
@@ -9940,8 +9923,6 @@ function App() {
   }, [authContext.membership?.organization_id]);
   const navigateManager = (id, context = {}) => {
     setNavigationContext(context);
-    const group = managerMenuGroups.find((item) => item.items.includes(id));
-    if (group) setManagerGroup(group.id);
     setActive(id);
     window.scrollTo({ top: 0, behavior: "instant" });
   };
@@ -10514,11 +10495,6 @@ function App() {
       ))}
     </>
   );
-  useEffect(() => {
-    if (mode !== "manager") return;
-    const group = managerMenuGroups.find((item) => item.items.includes(active));
-    if (group && group.id !== managerGroup) setManagerGroup(group.id);
-  }, [active, mode, managerGroup]);
   const saveEmployee = async (event) => {
     event.preventDefault();
     if (employeeSaving) return;
@@ -11147,16 +11123,6 @@ function App() {
                 mode={mode}
                 onChange={switchAccountMode}
                 className="header-mode-switch"
-              />
-            )}
-            {mode === "manager" && (
-              <ManagerGroupTabs
-                groups={permittedGroups}
-                groupId={managerGroup}
-                onChange={(group) => {
-                  setManagerGroup(group.id);
-                  navigateManager(group.items[0]);
-                }}
               />
             )}
           </div>
