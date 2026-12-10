@@ -53,7 +53,7 @@ export function procurementCommand(route,input){
   object(p,['connectionId','lookbackDays']);p.connectionId=adminId(p.connectionId);if(![3,7,14,30].includes(p.lookbackDays))throw new CostingError('INVALID_INPUT','');
  }else if(input.action==='schedule.save'){
   object(p,['connectionId','expectedRevision','enabled','localRunTime','lookbackDays']);p.connectionId=adminId(p.connectionId);p.expectedRevision=parseRevision(p.expectedRevision);
-  if(typeof p.enabled!=='boolean'||typeof p.localRunTime!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.localRunTime)||![3,7,14].includes(p.lookbackDays))throw new CostingError('INVALID_INPUT','');
+  if(typeof p.enabled!=='boolean'||typeof p.localRunTime!=='string'||p.localRunTime!=='06:00'||![3,7,14].includes(p.lookbackDays))throw new CostingError('INVALID_INPUT','');
  }
  return {action:input.action,payload:p,requestId:adminId(input.requestId)};
 }

@@ -20,7 +20,7 @@
     },
     {
       "path": "/api/costing/supplier-worker",
-      "schedule": "*/15 * * * *"
+      "schedule": "0 21 * * *"
     }
   ]
 }
