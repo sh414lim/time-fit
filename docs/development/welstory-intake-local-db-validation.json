@@ -1,5 +1,5 @@
 {
-  "testedOn": "2026-12-09T08:31:30.402Z",
+  "testedOn": "2026-12-10T02:11:39.305Z",
   "environment": "isolated in-memory PGlite",
   "postgres": "PostgreSQL 19.0 (PGlite 0.6.3) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit",
   "productionDatabaseTouched": false,
@@ -44,6 +44,6 @@
     "supabase/migrations/20261209025821_costing_admin_revision_guards.sql": "e762973d742b89cebfe06d2133cfb70fee526050ab4a95d32ffac150a88b6661",
     "supabase/migrations/20261209031641_costing_preserve_menu_price_origin.sql": "fef62bed3142218aa0fa8bab74a058a3299a6f00f629902b12297b6728fe52f9",
     "supabase/migrations/20261209032728_costing_media_and_sales_usage.sql": "52a99299c154bdc5c8f4de7c2daa9b8855d1f616ffef8d9272db9dea15669711",
-    "supabase/design/costing_inventory/pending_migrations/20261209080749_costing_welstory_intake.sql": "17d7582cf248149a5f9558ac90fe55f63beeb53a60904e7cb51d99584a5ad497"
+    "supabase/migrations/20261210015908_costing_welstory_intake.sql": "17d7582cf248149a5f9558ac90fe55f63beeb53a60904e7cb51d99584a5ad497"
   }
 }

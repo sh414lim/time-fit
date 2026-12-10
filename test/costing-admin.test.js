@@ -79,6 +79,21 @@ test('only organization owners and non-delegated managers see administration',()
 });
 function response(){return {headers:{},setHeader(k,v){this.headers[k]=v;},status(code){this.code=code;return this;},json(body){this.body=body;return this;}};}
 function gateway({admin=true,raw=empty(),error=null}={}){const calls=[];return {calls,authenticate:async token=>({userId:actor,token}),organizationAccess:async()=>({isOrganizationAdmin:admin}),rpcAsUser:async(...args)=>{calls.push(args);if(error)throw error;return raw;}};}
+const purchaseWorkspace=quantity=>({...empty(),purchases:[{id:id(50),supplierId:id(51),locationId:id(52),sourceDocumentId:null,documentNumber:'receiving-fixture',documentDate:'2026-12-08',taxBasis:'gross',notes:'',status:'draft',revision:'0',lines:[{id:id(53),itemId:id(54),quantity,amount:'39600.0000',receivedQuantity:'0.00000000'}]}]});
+test('a saved pack-based purchase remains readable with PostgreSQL multiplication scale',async()=>{
+  for(const [stored,expected] of [['12000.0000000000000000','12000'],['999999999999.1234567800000000','999999999999.12345678']]){
+    const handler=createCostingAdminHandler({gatewayFactory:()=>gateway({raw:purchaseWorkspace(stored)})}),res=response();
+    await handler({method:'GET',headers:{authorization:'Bearer session'},query:{organizationId:org}},res);
+    assert.equal(res.code,200);assert.equal(res.body.data.purchases[0].lines[0].quantity,expected);assert.equal(res.body.data.purchases[0].lines[0].amount,'39600');
+  }
+});
+test('database quantity padding never rounds nonzero digits or relaxes numeric limits',async()=>{
+  for(const stored of ['0.0000000010000000','1000000000000.0000000000000000','NaN','1e3','1.0000oops','1.'+'0'.repeat(70),12000]){
+    const handler=createCostingAdminHandler({gatewayFactory:()=>gateway({raw:purchaseWorkspace(stored)})}),res=response();
+    await handler({method:'GET',headers:{authorization:'Bearer session'},query:{organizationId:org}},res);
+    assert.equal(res.code,503,String(stored));assert.equal(res.body.code,'UPSTREAM_RESPONSE_INVALID');
+  }
+});
 test('non-admin or missing-session requests cannot reach a mutation RPC',async()=>{
   const g=gateway({admin:false}),handler=createCostingAdminHandler({gatewayFactory:()=>g}),req={method:'POST',headers:{authorization:'Bearer session'},body:{organizationId:org,action:'settings.activate',payload:{},requestId:id(99)}};let res=response();await handler(req,res);assert.equal(res.code,403);assert.equal(g.calls.length,0);
   res=response();await handler({...req,headers:{}},res);assert.equal(res.code,401);assert.equal(g.calls.length,0);

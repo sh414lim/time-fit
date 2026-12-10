@@ -9,7 +9,13 @@ const bool=v=>typeof v==='boolean'?v:bad();
 const id=v=>uuid(v);
 const rev=v=>parseRevision(v);
 const num=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000?v:bad();
-const q=v=>normalizeDecimal(v,'quantity');
+const q=value=>{
+  // PostgreSQL numeric multiplication retains both operands' scale. Remove
+  // insignificant padding from RPC output without rounding meaningful digits.
+  const v=typeof value==='string'&&value.length<=64&&/^-?\d+\.\d+$/.test(value)
+    ? value.replace(/0+$/,'').replace(/\.$/,'') : value;
+  return normalizeDecimal(v,'quantity');
+};
 const a=v=>normalizeDecimal(v,'amount',{nonnegative:true});
 const ratio=v=>normalizeDecimal(v,'ratio',{nonnegative:true});
 const time=v=>typeof v==='string'&&v.length<80&&Number.isFinite(Date.parse(v))?v:bad();

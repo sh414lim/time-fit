@@ -17,7 +17,7 @@ const files=[
   'supabase/migrations/20261209025821_costing_admin_revision_guards.sql',
   'supabase/migrations/20261209031641_costing_preserve_menu_price_origin.sql',
   'supabase/migrations/20261209032728_costing_media_and_sales_usage.sql',
-  'supabase/design/costing_inventory/pending_migrations/20261209080749_costing_welstory_intake.sql',
+  'supabase/migrations/20261210015908_costing_welstory_intake.sql',
 ];
 const sha256={};
 try{
