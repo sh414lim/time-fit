@@ -15,7 +15,7 @@
     "@supabase/supabase-js": "2.49.4",
     "exceljs": "^4.4.0",
     "heic2any": "^0.0.4",
-    "next": "15.5.25",
+    "next": "15.5.29",
     "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.4",
     "react": "18.3.1",
