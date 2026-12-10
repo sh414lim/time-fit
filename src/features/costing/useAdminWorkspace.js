@@ -2,14 +2,14 @@ import { useCallback,useEffect,useRef,useState } from 'react';
 import { readAdminCache,loadAdminCache,clearAdminCache } from './adminCache.js';
 import { normalizeAdminCommand } from '../../../shared/costing/adminContracts.js';
 
-export default function useAdminWorkspace(api,organizationId,onStockRefresh,cacheKey){
+export default function useAdminWorkspace(api,organizationId,onStockRefresh,cacheKey,locationId=null){
   const [state,setState]=useState(()=>{const data=readAdminCache(cacheKey);return data?{kind:'ready',data}:{kind:'idle'};}),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const generation=useRef(0),alive=useRef(true),writing=useRef(false),retries=useRef(new Map()),scope=useRef(organizationId);scope.current=organizationId;
   const refresh=useCallback(async()=>{
     if(scope.current!==organizationId)return;const current=++generation.current;setState(prev=>({kind:'loading',...(prev.data?.organizationId===organizationId?{data:prev.data}:{})}));
-    try{const data=await loadAdminCache(cacheKey,async()=>{const result=await api.getAdminWorkspace(organizationId);if(result.data?.organizationId!==organizationId)throw new Error('사업장 자료를 확인할 수 없습니다.');return result.data;});if(data?.organizationId!==organizationId)throw new Error('사업장 자료를 확인할 수 없습니다.');if(alive.current&&current===generation.current)setState({kind:'ready',data});}
+    try{const data=await loadAdminCache(cacheKey,async()=>{const result=await api.getAdminWorkspace(organizationId,locationId);if(result.data?.organizationId!==organizationId)throw new Error('사업장 자료를 확인할 수 없습니다.');return result.data;});if(data?.organizationId!==organizationId)throw new Error('사업장 자료를 확인할 수 없습니다.');if(alive.current&&current===generation.current)setState({kind:'ready',data});}
     catch(error){if(['SESSION_REQUIRED','SCOPE_FORBIDDEN'].includes(error.code))clearAdminCache();if(alive.current&&current===generation.current&&scope.current===organizationId)setState(prev=>({kind:error.code==='SESSION_REQUIRED'?'signed_out':error.code==='SCOPE_FORBIDDEN'?'forbidden':'error',error:error.message,...(prev.data?.organizationId===organizationId?{data:prev.data}:{})}));}
-  },[api,organizationId,cacheKey]);
+  },[api,organizationId,cacheKey,locationId]);
   useEffect(()=>{alive.current=true;retries.current.clear();const data=readAdminCache(cacheKey);setState(data?{kind:'ready',data}:{kind:'idle'});return()=>{alive.current=false;generation.current+=1;};},[refresh,cacheKey]);
   const submit=async(action,payload)=>{
     if(writing.current)throw new Error('이전 작업을 처리하고 있습니다.');

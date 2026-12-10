@@ -50,6 +50,7 @@ function workspaceProjection(raw,organizationId){
     connections:list(v=>project(v,{id,supplierId:id,provider:v=>str(v,100),status:one(['pending','active','suspended','revoked']),lastSuccessAt:nullable(time)}),2000),
     history:list(v=>project(v,{id,action:v=>str(v,80),subjectType:v=>str(v,80),subjectId:nullable(id),createdAt:time,actorId:id}),200),
     limits:v=>project(v,{items:num,recipeVersions:num,purchases:num,counts:num,history:num,evidence:num}),
+    ...(raw.pricingScope?{pricingScope:v=>project(v,{mode:one(['shared','location']),locationId:nullable(id)})}:{}),
   });
 }
 function commandProjection(raw,organizationId,action){
