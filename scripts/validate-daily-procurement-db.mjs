@@ -20,6 +20,7 @@ const files=[
   'supabase/migrations/20261210015908_costing_welstory_intake.sql',
   'supabase/migrations/20261210041106_daily_procurement_workflow.sql',
   'supabase/migrations/20261210041619_costing_daily_schedule_runtime.sql',
+  'supabase/migrations/20261211082412_costing_source_registration_timing.sql',
 ];
 const sha256={};
 try{
@@ -50,9 +51,15 @@ try{
   testSql=testSql.replace('begin;\n',`begin;\nselect set_config('timefit_food.uat_org','${org}',true);\n`);
   const results=await db.exec(testSql);const assertion=results.flatMap(r=>r.rows||[]).find(r=>r.result)?.result;
   if(!assertion||assertion.passed<10)throw Error('ASSERTION_RESULT_MISSING');
+  phase='authenticated source registration rollback assertions';
+  const authenticatedSql=(await readFile(path.join(root,'test/sql/costing-inventory/061_source_registration_authenticated.sql'),'utf8'))
+    .replace('begin;\n',`begin;\nselect set_config('timefit_food.uat_org','${org}',true);\n`);
+  const authenticatedResults=await db.exec(authenticatedSql);
+  const authenticatedTriggerRegression=authenticatedResults.flatMap(r=>r.rows||[]).find(r=>r.result)?.result;
+  if(!authenticatedTriggerRegression||authenticatedTriggerRegression.passed!==5)throw Error('AUTHENTICATED_TRIGGER_ASSERTION_MISSING');
   const after=(await db.query(`select (select count(*) from public.timefit_user_food_procurement_sources) as sources,(select count(*) from public.timefit_user_food_items) as items,(select count(*) from public.timefit_user_food_purchase_documents) as purchases`)).rows[0];
   if(JSON.stringify(before)!==JSON.stringify(after))throw Error('ROLLBACK_COUNTS_CHANGED');
-  const report={testedOn:new Date().toISOString(),environment:'isolated in-memory PGlite',postgres:version.version,productionDatabaseTouched:false,realJwtTest:false,fixtureAdaptations:['fixed local database name check','minimal legacy finance-document, receipt-line and storage columns'],...assertion,before,after,migrationSha256:sha256};
+  const report={testedOn:new Date().toISOString(),environment:'isolated in-memory PGlite',postgres:version.version,productionDatabaseTouched:false,realJwtTest:false,fixtureAdaptations:['fixed local database name check','minimal legacy finance-document, receipt-line and storage columns'],...assertion,authenticatedTriggerRegression,before,after,migrationSha256:sha256};
   const target=process.argv[2]||'/tmp/daily-procurement-local-db-validation.json';await writeFile(target,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report,null,2));
 }catch(error){console.error(JSON.stringify({phase,code:error.code,message:error.message,detail:error.detail,where:error.where}));process.exitCode=1;}
