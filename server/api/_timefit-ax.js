@@ -148,17 +148,29 @@ export async function extractReceiptWithTimefitAx({ organizationId, documentId, 
   const imageUrls = [];
   for (const storagePath of storagePaths) imageUrls.push(await createTimefitAxSignedUrl(storagePath));
   const requestId = normalizedRequestId(suppliedRequestId || `receipt:${documentId}:${runId}`, documentId);
-  const response = await fetch(`${resolveTimefitAxUrl()}/api/timefit/v1/receipt-sessions`, {
-    method: 'POST', redirect: 'error',
-    headers: { 'Content-Type': 'application/json', 'X-Timefit-Ax-Key': process.env.TIMEFIT_AX_TRANSPORT_KEY },
-    body: JSON.stringify({ requestId, organizationId, documentId, imageUrls }),
-    signal: AbortSignal.timeout(axTimeout()),
-  });
-  const payload = await readAxPayload(response);
+  const url = `${resolveTimefitAxUrl()}/api/timefit/v1/receipt-sessions`;
+  const timeout = axTimeout();
+  let response;
+  let payload;
+  try {
+    response = await fetch(url, {
+      method: 'POST', redirect: 'error',
+      headers: { 'Content-Type': 'application/json', 'X-Timefit-Ax-Key': process.env.TIMEFIT_AX_TRANSPORT_KEY },
+      body: JSON.stringify({ requestId, organizationId, documentId, imageUrls }),
+      signal: AbortSignal.timeout(timeout),
+    });
+    payload = await readAxPayload(response);
+  } catch (error) {
+    if (process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1') throw new Error('receipt_transport_interrupted', { cause: error });
+    throw error;
+  }
   if (!response.ok || payload.state !== 'SUCCEEDED' || !payload.extraction) {
-    throw new Error(String(payload.error || payload.errorCode || `timefit_ax_${response.status}`).slice(0, 300));
+    if (['receipt_worker_busy', 'request_in_progress', 'receipt_outcome_unknown'].includes(payload.errorCode)) throw new Error(payload.errorCode);
+    if (process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1' && response.status >= 500) throw new Error('receipt_transport_interrupted');
+    throw new Error(String(payload.errorCode || payload.error || `timefit_ax_${response.status}`).slice(0, 300));
   }
   if (!['openai_image', 'codex_image'].includes(payload.provider) || typeof payload.model !== 'string' || !payload.model.trim()) throw new Error('timefit_ax_image_llm_required');
+  if (payload.requestId !== requestId) throw new Error('receipt_outcome_unknown');
   return {
     requestId,
     rawText: String(payload.extraction.rawText || ''),

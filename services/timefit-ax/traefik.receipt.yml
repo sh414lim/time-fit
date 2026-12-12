@@ -1,0 +1,11 @@
+http:
+  routers:
+    timefit-ax-receipt:
+      entryPoints: [web]
+      rule: "Method(`POST`) && Path(`/api/timefit/v1/receipt-sessions`)"
+      service: timefit-ax-receipt
+  services:
+    timefit-ax-receipt:
+      loadBalancer:
+        servers:
+          - url: http://timefit-ax-receipt:8080

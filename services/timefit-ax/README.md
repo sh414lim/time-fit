@@ -11,7 +11,18 @@ This service implements the authenticated Timefit receipt contract used by the w
 
 The production secret is stored in Google Secret Manager and injected into Cloud Run. Do not put it in this repository.
 
-Production sets `TIMEFIT_AX_IDEMPOTENCY_BACKEND=firestore`. Local development and unit tests default to the in-memory backend.
+The Cloud Run configuration sets `TIMEFIT_AX_IDEMPOTENCY_BACKEND=firestore`. Local development and unit tests default to the in-memory backend.
+
+## Running next to the AX chat container
+
+Deploy this service on the existing AX host as its own Compose project. Use a reviewed image built from this directory, preferably referenced by digest. Set `TIMEFIT_AX_RECEIPT_IMAGE` to that image and `TIMEFIT_AX_RECEIPT_ENV_FILE` to a private settings file outside the checkout. The settings file needs the receipt-only `TIMEFIT_AX_TRANSPORT_KEY`, the exact HTTPS `TIMEFIT_AX_IMAGE_ORIGIN` for the TimeFit Storage project, `LLM_API_KEY`, and an approved image-capable `LLM_MODEL`. Its origin contains only the scheme and host. The transport key matches the TimeFit backend configuration.
+
+1. Start the receipt service with `docker compose -f services/timefit-ax/compose.same-host.yml up -d receipt`. Compose applies one CPU of quota, a 512 MiB memory limit, and a persistent `receipt-state` volume. The service accepts one analysis at a time and up to 32 MiB of input across the receipt pages.
+2. Connect the existing Traefik proxy to the `timefit-ax-receipt-ingress` network and declare that network for the proxy in its deployment configuration so membership survives recreation. Keep the existing chat network. Install `traefik.receipt.yml` as a separate file in the proxy's watched directory. Its route uses the existing HTTPS ingress and forwards only the exact authenticated receipt POST path. Update the `web` entry point or add a `Host` rule there when the host's proxy configuration requires it.
+3. Verify the receipt container's internal `/health`, the receipt route's rejection of an unauthenticated POST, and one authorized upload with an expected extraction. Hold an authenticated chat socket open, stop and start only `receipt`, and verify that chat continues. Resend the same receipt request ID with a fresh signed URL and check the returned result and the single `timefit_ax_dispatched` event.
+4. Reconcile processing runs at the previous address before switching to the same-host route. Update `TIMEFIT_AX_URL`, `TIMEFIT_AX_ALLOWED_HOSTS` and `TIMEFIT_AX_TRANSPORT_KEY` in the TimeFit backend and set `TIMEFIT_AX_DURABLE_RECEIPTS=1`. Verify the normal TimeFit upload and review flow against this environment. For a rollback, use the previous verified address and disable the same-host setting. Preserve the receipt volume and review unfinished requests before sending them to another processor.
+
+The Compose service uses SQLite on a local Docker volume. Receipt identity includes organization, document, and ordered image bytes. A completed request replays its saved result after a restart, including when Storage reissues a signed URL. A request interrupted after dispatch eventually enters `receipt_outcome_unknown` and requires review. Backpressure and transport recovery reuse the existing TimeFit run ID. Keep the volume with its WAL files when snapshotting it, or back it up with SQLite's online backup API. The Compose health check confirms liveness. An authorized receipt is needed to verify Storage and model access.
 
 ## LLM configuration and rollout
 
