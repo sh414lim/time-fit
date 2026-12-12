@@ -2,7 +2,8 @@ FROM node:24-alpine
 
 ENV NODE_ENV=production
 WORKDIR /app
-COPY package.json server.mjs receipt-llm.mjs receipt-schema.json ./
+COPY package.json server.mjs receipt-llm.mjs receipt-schema.json sqlite-idempotency.mjs ./
+RUN install -d -m 0700 -o node -g node /var/lib/timefit-ax-receipt
 USER node
 EXPOSE 8080
 CMD ["node", "server.mjs"]

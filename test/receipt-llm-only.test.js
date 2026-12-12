@@ -4,7 +4,7 @@ import {analyzeWithLlm,validateLlmResult} from '../services/timefit-ax/receipt-l
 import {latestReceiptLines,loadLatestReceiptLines} from '../server/domain/receipt-latest.js';
 import {receiptValidation} from '../server/domain/receipt-validation.js';
 import {normalizeTimefitAxExtraction,extractReceiptWithTimefitAx} from '../server/api/_timefit-ax.js';
-import {processReceiptRun} from '../server/api/receipt-process.js';
+import {processReceiptRun,receiptRetryBlocker} from '../server/api/receipt-process.js';
 
 const receipt={documentType:'invoice',merchantName:'테스트 공급자',merchantBusinessNumber:null,transactionDate:'2026-10-01',transactionTime:null,totalAmount:60150,approvalNumber:null,cardLast4:null,currency:'KRW',rawText:'test',confidence:0.9,warnings:[],lineItems:[
   {name:'알감자',quantity:2,unitPrice:1800,amount:3600},
@@ -79,4 +79,47 @@ test('AX failure records failure without calling Vision or creating expenses',as
   assert.equal(calls.some(c=>c.value.includes('vision.googleapis.com')),false);
   assert.equal(calls.some(c=>c.options.method==='POST'&&c.value.endsWith('/timefit_user_expenses')),false);
   assert.ok(calls.some(c=>c.options.method==='PATCH'&&c.options.body.includes('"status":"failed"')));
+});
+
+test('AX busy requeues the same run and unknown model execution requires review', async t => {
+  configure(t);
+  let axError = 'receipt_worker_busy';
+  const patches = [];
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/rpc/timefit_user_claim_receipt_processing_run')) return Response.json({ attempt_count: 1 });
+    if (path.includes('/storage/')) return Response.json({ signedURL: 'https://images.test/a.jpg' });
+    if (path.endsWith('/timefit_user_finance_documents') && !options.method) {
+      return Response.json([{ id: 'doc', organization_id: 'org', mime_type: 'image/jpeg', storage_path: 'a.jpg' }]);
+    }
+    if (path.endsWith('/receipt-sessions')) {
+      requests.push(JSON.parse(options.body).requestId);
+      return Response.json({ state: 'FAILED', error: '분석 요청 확인 필요', errorCode: axError }, { status: 503 });
+    }
+    if (options.method === 'PATCH') patches.push({ url: String(url), body: JSON.parse(options.body) });
+    return Response.json([]);
+  });
+  const run = { organizationId: 'org', documentId: 'doc', runId: 'run' };
+  assert.deepEqual(await processReceiptRun(run), { retryPending: true });
+  assert.equal(patches.find(patch => patch.url.includes('processing_runs')).body.status, 'queued');
+  assert.equal(patches.find(patch => patch.url.includes('processing_runs')).body.error_code, 'receipt_worker_busy');
+  patches.length = 0;
+  axError = 'receipt_outcome_unknown';
+  assert.deepEqual(await processReceiptRun(run), { outcomeUnknown: true });
+  assert.deepEqual(requests, ['receipt:doc:run', 'receipt:doc:run']);
+  const unknown = patches.find(patch => patch.url.includes('processing_runs')).body;
+  assert.equal(unknown.error_code, axError);
+  assert.equal(receiptRetryBlocker([unknown]), 'outcome_unknown');
+});
+
+test('a concurrent caller cannot overwrite the owner of an already claimed receipt run', async t => {
+  configure(t);
+  const methods = [];
+  t.mock.method(globalThis, 'fetch', async (_, options = {}) => {
+    methods.push(options.method);
+    return Response.json({ message: 'receipt_run_not_claimable' }, { status: 400 });
+  });
+  assert.deepEqual(await processReceiptRun({ organizationId: 'org', documentId: 'doc', runId: 'run' }), { duplicateRequest: true });
+  assert.deepEqual(methods, ['POST']);
 });

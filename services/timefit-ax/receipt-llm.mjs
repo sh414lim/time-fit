@@ -22,7 +22,8 @@ export function validateLlmResult(value, spec = schema) {
   return value;
 }
 
-export async function analyzeWithCodex(images) {
+export async function analyzeWithCodex(images, { signal } = {}) {
+  const deadline = receiptDeadline(signal);
   const dir = await mkdtemp(join(tmpdir(),'timefit-image-llm-'));
   try {
     await writeFile(join(dir,'schema.json'),JSON.stringify(schema));
@@ -36,12 +37,20 @@ export async function analyzeWithCodex(images) {
     if (process.env.TIMEFIT_AX_CODEX_MODEL) args.push('--model',process.env.TIMEFIT_AX_CODEX_MODEL);
     args.push('-');
     const env={...process.env}; delete env.OPENAI_API_KEY;
+    deadline.throwIfAborted();
     await new Promise((resolve,reject)=>{
       const p=spawn(process.env.CODEX_CLI_BIN || 'codex',args,{cwd:dir,env,detached:process.platform!=='win32'});
-      const timer=setTimeout(()=>{try{process.platform==='win32'?p.kill('SIGKILL'):process.kill(-p.pid,'SIGKILL');}catch{} reject(new Error('receipt_llm_timeout'));},45000);
+      const abort = () => { try { process.platform === 'win32' ? p.kill('SIGKILL') : process.kill(-p.pid, 'SIGKILL'); } catch {} };
+      const cleanup = () => deadline.removeEventListener('abort', abort);
+      deadline.addEventListener('abort', abort, { once: true });
       p.stdout.resume(); p.stderr.resume(); p.stdin.on('error',()=>{});
-      p.once('error',()=>{clearTimeout(timer);reject(new Error('receipt_llm_unavailable'));});
-      p.once('close',code=>{clearTimeout(timer);code===0?resolve():reject(new Error('receipt_llm_failed'));});
+      p.once('error',()=>{cleanup();reject(new Error('receipt_llm_unavailable'));});
+      p.once('close', code => {
+        cleanup();
+        if (deadline.aborted) reject(new Error('receipt_llm_timeout'));
+        else if (code === 0) resolve();
+        else reject(new Error('receipt_llm_failed'));
+      });
       p.stdin.end(instructions);
     });
     const extraction=validateLlmResult(JSON.parse(await readFile(join(dir,'result.json'),'utf8')));
@@ -49,7 +58,12 @@ export async function analyzeWithCodex(images) {
   } finally { await rm(dir,{recursive:true,force:true}); }
 }
 
-export async function analyzeWithLlm(images, {apiKey = process.env.LLM_API_KEY, model = process.env.LLM_MODEL, fetchImpl = fetch} = {}) {
+function receiptDeadline(signal) {
+  const modelTimeout = AbortSignal.timeout(45_000);
+  return signal ? AbortSignal.any([signal, modelTimeout]) : modelTimeout;
+}
+
+export async function analyzeWithLlm(images, {apiKey = process.env.LLM_API_KEY, model = process.env.LLM_MODEL, fetchImpl = fetch, signal} = {}) {
   if (!apiKey || !model) throw new Error('receipt_llm_not_configured');
   if (!images.length || images.some(i => !['image/jpeg','image/png','image/webp','image/gif'].includes(i.contentType))) throw new Error('receipt_llm_image_type_unsupported');
   const response = await fetchImpl('https://api.openai.com/v1/responses', {
@@ -62,7 +76,7 @@ export async function analyzeWithLlm(images, {apiKey = process.env.LLM_API_KEY, 
       text:{format:{type:'json_schema',name:'timefit_receipt',strict:true,schema}},
       max_output_tokens: 6000,
     }),
-    signal: AbortSignal.timeout(45000),
+    signal: receiptDeadline(signal),
   });
   if (!response.ok) throw new Error('receipt_llm_http_' + response.status);
   const body = await response.json();
