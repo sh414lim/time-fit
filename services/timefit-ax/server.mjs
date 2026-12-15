@@ -5,6 +5,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { analyzeWithLlm, analyzeWithCodex } from './receipt-llm.mjs';
+import { prepareReceiptFrames } from './receipt-images.mjs';
 import { createSqliteIdempotencyStore } from './sqlite-idempotency.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -246,17 +247,19 @@ async function downloadReceiptImages(imageUrls, { signal, maxBytes = Infinity } 
 async function analyzePreparedReceiptImages(images, { signal } = {}) {
   const backend = process.env.TIMEFIT_AX_LLM_BACKEND || 'openai';
   if (!['openai','codex'].includes(backend)) throw new Error('receipt_llm_backend_invalid');
-  const result = await (backend === 'codex' ? analyzeWithCodex(images, { signal }) : analyzeWithLlm(images, { signal }));
+  return backend === 'codex' ? analyzeWithCodex(images, { signal }) : analyzeWithLlm(images, { signal });
+}
+
+function originalImageDigest(images) {
   const digest = createHash('sha256');
   for (const image of images) digest.update(image.content);
-  return {
-    ...result,
-    imageContentSha256: digest.digest('hex'),
-  };
+  return digest.digest('hex');
 }
 
 export async function analyzeReceiptImages(imageUrls) {
-  return analyzePreparedReceiptImages(await downloadReceiptImages(imageUrls));
+  const images = await downloadReceiptImages(imageUrls, { maxBytes: MAX_RECEIPT_BYTES });
+  const prepared = await prepareReceiptFrames(images);
+  return { ...await analyzePreparedReceiptImages(prepared.frames), imageContentSha256: originalImageDigest(images), receiptPages: prepared.pages };
 }
 
 function contentFingerprint(input, images) {
@@ -391,6 +394,7 @@ export function createTimefitAxServer({
   imageOrigin = process.env.TIMEFIT_AX_IMAGE_ORIGIN,
   analyzeImages = analyzeReceiptImages,
   prepareImages = downloadReceiptImages,
+  prepareFrames = prepareReceiptFrames,
   analyzePrepared = analyzePreparedReceiptImages,
   idempotencyStore = defaultIdempotencyStore(),
 } = {}) {
@@ -427,14 +431,20 @@ export function createTimefitAxServer({
       if (claim.state === 'pending') return json(res, 409, { state: 'FAILED', errorCode: 'request_in_progress' });
       if (claim.state === 'unknown') return json(res, 503, { state: 'FAILED', errorCode: 'receipt_outcome_unknown' });
       if (claim.state !== 'claimed') throw Object.assign(new Error('idempotency_store_invalid'), { status: 503 });
+      const prepared = durable ? await prepareFrames(images, { signal }) : null;
       if (durable) {
         signal.throwIfAborted();
         await idempotencyStore.beginDispatch({ requestId: input.requestId, owner: claim.owner });
         dispatched = true;
         console.info('timefit_ax_dispatched', { requestId: input.requestId });
       }
-      const result = durable ? await analyzePrepared(images, { signal }) : await analyzeImages(input.imageUrls);
-      const payload = { requestId: input.requestId, state: 'SUCCEEDED', extraction: result.extraction, imageContentSha256: result.imageContentSha256, provider: result.provider, model: result.model };
+      const result = prepared ? await analyzePrepared(prepared.frames, { signal }) : await analyzeImages(input.imageUrls);
+      const payload = {
+        requestId: input.requestId, state: 'SUCCEEDED', extraction: result.extraction,
+        imageContentSha256: durable ? originalImageDigest(images) : result.imageContentSha256,
+        receiptPages: prepared?.pages || result.receiptPages, promptVersion: result.promptVersion,
+        provider: result.provider, model: result.model,
+      };
       await idempotencyStore.complete({ requestId: input.requestId, fingerprint, owner: claim.owner, updateTime: claim.updateTime, payload });
       console.info('timefit_ax_succeeded', { requestId: input.requestId });
       return json(res, 200, payload);

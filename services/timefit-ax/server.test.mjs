@@ -14,7 +14,7 @@ async function withServer(analyzeImages, callback) {
 }
 
 async function withConfiguredServer(options, callback) {
-  const server = createTimefitAxServer({ transportKey: key, ...options });
+  const server = createTimefitAxServer({ transportKey: key, prepareFrames: async frames => ({ frames, pages: [] }), ...options });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try { await callback(`http://127.0.0.1:${server.address().port}`); }

@@ -4,11 +4,14 @@ import { authorizeFinance, authorizeOrganizationMember, canAccessFinanceCostCent
 import { extractReceiptWithLlm, mergeReceiptExtractions } from './_receipt-llm.js';
 import { extractReceiptWithTimefitAx, timefitAxConfigured } from './_timefit-ax.js';
 import { receiptValidation } from '../domain/receipt-validation.js';
+import { confirmReceiptFields, restoreReceiptConfirmation } from '../domain/receipt-confirmation.js';
+import { loadReceiptLines } from '../domain/receipt-latest.js';
 import { extractSpatialReceipt, normalizeOcrNumber } from '../domain/receipt-spatial-extraction.js';
 import { expenseAmountError } from '../domain/expense-amount-validation.js';
 import { findPriorMerchantClassification, inferExpenseCategory } from '../domain/expense-classification.js';
 
 const OUTCOME_UNKNOWN = 'receipt_outcome_unknown';
+const CONFIRMED_RECEIPT_PROVIDER = 'timefit_confirmed';
 const RETRY_DELAY = {
   receipt_worker_busy: 15_000,
   request_in_progress: 65_000,
@@ -122,7 +125,7 @@ async function saveExtraction({ organizationId, document, runId, rawText, extrac
   const rows = await financeRest('timefit_user_receipt_extractions?on_conflict=processing_run_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify([{
     organization_id: organizationId, document_id: document.id, processing_run_id: runId, raw_text: rawText.slice(0, 100000),
     normalized_header: extracted, field_confidence: extracted.fieldConfidence || {}, validation_result: validation,
-    provider: extracted.extractionProvider || 'rules', model: model || null, extractor_version: 'receipt-v2',
+    provider: extracted.extractionProvider || 'rules', model: model || null, extractor_version: extracted.promptVersion || 'receipt-v2',
   }]) });
   const extraction = rows[0];
   if (extracted.lineItems?.length) await financeRest('timefit_user_receipt_line_items?on_conflict=extraction_id,line_number', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify(extracted.lineItems.map(item => ({
@@ -183,22 +186,28 @@ export async function processReceiptRun({ organizationId, documentId, runId }) {
     if (error.detail === 'receipt_run_not_claimable') return { duplicateRequest: true };
     throw error;
   }
-  const attempts = Number((Array.isArray(claim) ? claim[0] : claim)?.attempt_count || 0);
+  const claimedRun = Array.isArray(claim) ? claim[0] : claim;
+  const attempts = Number(claimedRun?.attempt_count || 0);
   let analysisReceived = false;
   try {
     const documents = await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}&organization_id=eq.${encodeURIComponent(organizationId)}&select=*`);
     const document = documents[0]; if (!document) throw new Error('receipt_document_not_found');
-    const pages = await financeRest(`timefit_user_finance_document_pages?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=page_number.asc`);
-    const sourcePages = pages.length ? pages : [{ storage_path: document.storage_path, mime_type: document.mime_type }];
-    if (sourcePages.some(page => !String(page.mime_type || '').startsWith('image/'))) throw new Error('receipt_image_required');
-    if (!timefitAxConfigured()) throw new Error('timefit_ax_not_configured');
-    const axResult = await extractReceiptWithTimefitAx({
-      organizationId, documentId, runId, storagePaths: sourcePages.map(page => page.storage_path),
-    });
-    analysisReceived = true;
-    const text = axResult.rawText;
-    let extracted = { ...axResult.extracted, imageContentSha256: axResult.imageContentSha256, axRequestId: axResult.requestId };
-    const extractionModel = axResult.model;
+    let extracted = document.extracted_data || {};
+    let text = document.ocr_text || '';
+    if (claimedRun?.ocr_provider !== CONFIRMED_RECEIPT_PROVIDER) {
+      const pages = await financeRest(`timefit_user_finance_document_pages?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=page_number.asc`);
+      const sourcePages = pages.length ? pages : [{ storage_path: document.storage_path, mime_type: document.mime_type }];
+      if (sourcePages.some(page => !String(page.mime_type || '').startsWith('image/'))) throw new Error('receipt_image_required');
+      if (!timefitAxConfigured()) throw new Error('timefit_ax_not_configured');
+      const axResult = await extractReceiptWithTimefitAx({ organizationId, documentId, runId, storagePaths: sourcePages.map(page => page.storage_path) });
+      analysisReceived = true;
+      text = axResult.rawText;
+      extracted = restoreReceiptConfirmation({
+        ...axResult.extracted, imageContentSha256: axResult.imageContentSha256,
+        axRequestId: axResult.requestId, extractionModel: axResult.model,
+      }, extracted);
+    }
+    const extractionModel = extracted.extractionModel || null;
     const fallbackUsed = false;
     const processingWarning = null;
     const rules = await financeRest(`timefit_user_expense_classification_rules?organization_id=eq.${encodeURIComponent(organizationId)}&is_active=eq.true&select=id,match_type,match_value,category,default_reason,priority,is_active,hit_count&order=priority.desc&limit=200`);
@@ -302,7 +311,7 @@ export async function recoverStaleReceiptRuns(organizationId) {
   return { scanned: active.length, recovered, failed };
 }
 
-async function enqueueRun({ organizationId, documentId, userId }) {
+async function enqueueRun({ organizationId, documentId, userId, ocrProvider = 'timefit_ax' }) {
   const scopedRuns = `timefit_user_expense_processing_runs?organization_id=eq.${encodeURIComponent(organizationId)}&document_id=eq.${encodeURIComponent(documentId)}`;
   const active = await financeRest(`${scopedRuns}&status=in.(queued,processing)&select=id,status,attempt_count,created_at,started_at,claimed_at,heartbeat_at,error_code&limit=1`);
   if (active.length) {
@@ -311,11 +320,11 @@ async function enqueueRun({ organizationId, documentId, userId }) {
     }
     return { run: active[0], duplicateRequest: true, shouldProcess: active[0].status === 'queued' && Number(active[0].attempt_count || 0) < 5 && isReceiptRetryDue(active[0]) };
   }
-  const recent = await financeRest(`${scopedRuns}&select=id,status,error_code&order=created_at.desc&limit=5`);
+  const recent = await financeRest(`${scopedRuns}&ocr_provider=eq.${ocrProvider}&select=id,status,error_code&order=created_at.desc&limit=5`);
   const uncertain = recent.find(run => run.error_code === OUTCOME_UNKNOWN);
   if (uncertain) return { run: uncertain, duplicateRequest: true, shouldProcess: false };
-  if (recent.length >= 5) throw new Error('receipt_retry_limit');
-  const rows = await financeRest('timefit_user_expense_processing_runs', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ organization_id: organizationId, document_id: documentId, status: 'queued', ocr_provider: 'timefit_ax', ocr_model: null, extractor_version: 'receipt-v2', created_by: userId }]) });
+  if (ocrProvider !== CONFIRMED_RECEIPT_PROVIDER && recent.length >= 5) throw new Error('receipt_retry_limit');
+  const rows = await financeRest('timefit_user_expense_processing_runs', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ organization_id: organizationId, document_id: documentId, status: 'queued', ocr_provider: ocrProvider, ocr_model: null, extractor_version: 'receipt-v3', created_by: userId }]) });
   const run = rows[0];
   await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'queued', processing_error: null }) });
   return { run, duplicateRequest: false, shouldProcess: true };
@@ -347,11 +356,11 @@ export default async function handler(req, res) {
       const [pages, runs, extractions, source] = await Promise.all([
         financeRest(`timefit_user_finance_document_pages?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=page_number.asc`),
         financeRest(`timefit_user_expense_processing_runs?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=created_at.desc&limit=5`),
-        financeRest(`timefit_user_receipt_extractions?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=created_at.desc&limit=1`),
+        financeRest(`timefit_user_receipt_extractions?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=created_at.desc,id.desc&limit=1`),
         financeRest(`timefit_user_expense_sources?organization_id=eq.${encodeURIComponent(organizationId)}&source_type=eq.receipt&source_id=eq.${encodeURIComponent(documentId)}&select=expense_id&limit=1`),
       ]);
       const extraction = extractions[0] || null;
-      const lineItems = extraction ? await financeRest(`timefit_user_receipt_line_items?extraction_id=eq.${encodeURIComponent(extraction.id)}&select=*&order=line_number.asc`) : [];
+      const lineItems = await loadReceiptLines(documentId, extraction, financeRest);
       const expenseId = source[0]?.expense_id || null;
       const matches = expenseId ? await financeRest(`timefit_user_expense_matches?expense_id=eq.${encodeURIComponent(expenseId)}&document_id=eq.${encodeURIComponent(documentId)}&select=*,transaction:timefit_user_card_transaction_groups(*,card:timefit_user_corporate_cards(issuer,nickname,last4))&order=score.desc`) : [];
       return res.status(200).json({ ok: true, document, pages, runs, extraction, lineItems, expenseId, matches });
@@ -360,17 +369,27 @@ export default async function handler(req, res) {
     if (req.method === 'PATCH') {
       const canCorrect = auth.ownDocument || auth.isOwner || auth.permissions?.some(permission => ['expense.receipt.review','expense.manage'].includes(permission));
       if (!canCorrect) return res.status(403).json({ ok: false, error: '제출자 또는 영수증 검토 권한이 있는 관리자만 인식 결과를 수정할 수 있습니다.' });
+      if (document.processing_status !== 'ready' || ['approved','rejected','withdrawn'].includes(document.review_status)) {
+        return res.status(409).json({ ok: false, error: '현재 영수증 상태를 새로 확인해 주세요.' });
+      }
       const current = document.extracted_data || {}; const input = req.body?.patch || {};
-      const totalAmount = Number(input.totalAmount ?? current.totalAmount);
-      const transactionDate = String(input.transactionDate ?? current.transactionDate ?? '');
-      if (!/^20\d{2}-\d{2}-\d{2}$/.test(transactionDate) || !Number.isFinite(totalAmount) || totalAmount <= 0) return res.status(400).json({ ok: false, error: '거래일과 총금액을 확인해 주세요.' });
+      const seen = input.revision;
+      if (seen && ((seen.confirmedAt ?? null) !== (document.submitter_confirmed_at ?? null) || (seen.processedAt ?? null) !== (document.processed_at ?? null))) {
+        return res.status(409).json({ ok: false, error: '영수증 내용이 변경됐어요. 결과를 다시 열어 주세요.' });
+      }
+      const next = confirmReceiptFields(current, input);
+      const { totalAmount, transactionDate } = next;
+      if (!/^20\d{2}-\d{2}-\d{2}$/.test(transactionDate || '') || !Number.isFinite(totalAmount) || totalAmount <= 0) return res.status(400).json({ ok: false, error: '거래일과 총금액을 확인해 주세요.' });
       if (expenseAmountError(totalAmount)) return res.status(400).json({ ok: false, code: 'expense_amount_outlier', error: expenseAmountError(totalAmount) });
-      const next = { ...current, merchantName: String(input.merchantName ?? current.merchantName ?? '').trim() || null, transactionDate, totalAmount };
-      await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ extracted_data: next, cost_center_id: input.costCenterId || document.cost_center_id, payment_method: input.paymentMethod || document.payment_method, review_status: 'resubmitted', submitter_confirmed_at: new Date().toISOString(), change_requested_at: null, change_request_reason: null }) });
-      const expenseId = await expenseForDocument(organizationId, documentId);
-      if (expenseId) await financeRest(`timefit_user_expenses?id=eq.${encodeURIComponent(expenseId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ transaction_date: transactionDate, total_amount: totalAmount, merchant_name: next.merchantName, status: 'review_required', updated_at: new Date().toISOString() }) });
+      const confirmedAt = new Date().toISOString();
+      const revision = document.submitter_confirmed_at ? `eq.${encodeURIComponent(document.submitter_confirmed_at)}` : 'is.null';
+      const processed = document.processed_at ? `eq.${encodeURIComponent(document.processed_at)}` : 'is.null';
+      const updated = await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}&processing_status=eq.ready&review_status=eq.${encodeURIComponent(document.review_status)}&submitter_confirmed_at=${revision}&processed_at=${processed}`, {
+        method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ extracted_data: next, cost_center_id: input.costCenterId || document.cost_center_id, payment_method: input.paymentMethod || document.payment_method, review_status: 'resubmitted', submitter_confirmed_at: confirmedAt, change_requested_at: null, change_request_reason: null }),
+      });
+      if (!updated.length) return res.status(409).json({ ok: false, error: '영수증 내용이 변경됐어요. 결과를 다시 열어 주세요.' });
       await financeRest('timefit_user_expense_audit_logs', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ organization_id: organizationId, entity_type: 'finance_document', entity_id: documentId, action: 'submitter_confirmed', before_value: current, after_value: next, actor_id: auth.user.id, source: 'user' }]) });
-      const queued = await enqueueRun({ organizationId, documentId, userId: auth.user.id });
+      const queued = await enqueueRun({ organizationId, documentId, userId: auth.user.id, ocrProvider: CONFIRMED_RECEIPT_PROVIDER });
       await dispatchReceiptRun({ organizationId, documentId, queued });
       return res.status(202).json({ ok: true, documentId, runId: queued.run.id, duplicateRequest: queued.duplicateRequest });
     }

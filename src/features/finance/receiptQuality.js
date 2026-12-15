@@ -85,3 +85,12 @@ export async function prepareReceiptFiles(files) {
   if (prepared.reduce((sum, file) => sum + file.size, 0) > 60 * 1024 * 1024) throw new Error('영수증 전체 용량은 60MB 이하만 올릴 수 있어요.');
   return prepared;
 }
+
+export function receiptPhotoGroups(photos) {
+  const groups = [];
+  for (const photo of photos) {
+    if (!photo.joinPrevious || !groups.length) groups.push([]);
+    groups.at(-1).push(photo);
+  }
+  return groups;
+}

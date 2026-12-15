@@ -7,6 +7,9 @@ const STORAGE_BUCKET = 'timefit-finance-documents';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const MAX_AX_RESPONSE_BYTES = 1024 * 1024;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9:_-]{1,100}$/;
+const FIELD_ISSUE_FIELDS = new Set(['document', 'merchantName', 'recipientName', 'transactionDate', 'totalAmount', 'supplyAmount', 'vatAmount', 'lineItems', 'name', 'quantity', 'unit', 'unitPrice', 'amount']);
+const FIELD_ISSUE_REASONS = new Set(['unreadable', 'ambiguous', 'missing_page', 'multiple_documents']);
+const FIELD_ISSUE_REGIONS = new Set(['header', 'items', 'totals', 'page']);
 const hostList = value => new Set(String(value || '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean));
 
 function isPrivateIp(hostname) {
@@ -91,15 +94,16 @@ export async function createTimefitAxSignedUrl(storagePath, expiresIn = 600) {
   return absoluteSignedUrl(payload.signedURL || payload.signedUrl);
 }
 
-export function normalizeTimefitAxExtraction(value = {}, provider = 'unknown') {
+export function normalizeTimefitAxExtraction(value = {}, provider = 'unknown', metadata = {}) {
   const confidence = Math.max(0, Math.min(1, Number(value.confidence) || 0));
   const normalized = validateReceiptExtraction({
     merchantName: value.merchantName,
+    recipientName: value.recipientName,
     transactionDate: value.transactionDate,
     transactionTime: value.transactionTime,
     totalAmount: value.totalAmount,
-    supplyAmount: null,
-    vatAmount: null,
+    supplyAmount: value.supplyAmount,
+    vatAmount: value.vatAmount,
     taxFreeAmount: null,
     merchantBusinessNumber: value.merchantBusinessNumber,
     approvalNumber: value.approvalNumber,
@@ -117,18 +121,37 @@ export function normalizeTimefitAxExtraction(value = {}, provider = 'unknown') {
       rawText: String(item?.name || ''),
       itemName: item?.name,
       quantity: item?.quantity,
-      unit: null,
+      unit: item?.unit,
       unitPrice: item?.unitPrice,
       discountAmount: 0,
+      supplyAmount: item?.supplyAmount,
+      vatAmount: item?.vatAmount,
       lineAmount: item?.amount,
       taxType: 'unknown',
       confidence,
     })),
-  });
+  }, { imageSource: true });
   return {
     ...normalized,
     documentType: value.documentType || 'unknown',
     currency: value.currency || 'UNKNOWN',
+    fieldConfidence: Array.isArray(value.fieldIssues) ? {} : normalized.fieldConfidence,
+    transactionDateKind: ['transaction', 'shipment', 'issue', 'payment'].includes(value.transactionDateKind) ? value.transactionDateKind : null,
+    totalAdjustmentAmount: Number.isSafeInteger(value.totalAdjustmentAmount) ? value.totalAdjustmentAmount : null,
+    printedItemCount: Number.isSafeInteger(value.printedItemCount) && value.printedItemCount >= 0 ? value.printedItemCount : null,
+    fieldIssues: (Array.isArray(value.fieldIssues) ? value.fieldIssues : []).slice(0, 30).flatMap(issue => {
+      if (!FIELD_ISSUE_FIELDS.has(issue?.field) || !FIELD_ISSUE_REASONS.has(issue.reason)) return [];
+      return [{
+        field: issue.field, reason: issue.reason,
+        pageNumber: Number.isInteger(issue.pageNumber) && issue.pageNumber >= 1 && issue.pageNumber <= 20 ? issue.pageNumber : null,
+        region: FIELD_ISSUE_REGIONS.has(issue.region) ? issue.region : 'page',
+        lineNumber: Number.isInteger(issue.lineNumber) && issue.lineNumber >= 1 && issue.lineNumber <= 200 ? issue.lineNumber : null,
+      }];
+    }),
+    receiptPages: (Array.isArray(metadata.receiptPages) ? metadata.receiptPages : []).slice(0, 20).filter(page =>
+      Number.isInteger(page?.pageNumber) && page.pageNumber >= 1 && page.pageNumber <= 20 && [0, 90, 180, 270].includes(page.rotation))
+      .map(({ pageNumber, rotation }) => ({ pageNumber, rotation })),
+    promptVersion: typeof metadata.promptVersion === 'string' ? metadata.promptVersion.slice(0, 60) : null,
     warnings: Array.isArray(value.warnings) ? value.warnings.map(item => String(item)).slice(0, 20) : [],
     extractionProvider: provider === 'openai_image' ? 'timefit_ax_openai_image' : provider === 'codex_image' ? 'timefit_ax_codex' : 'timefit_ax_unknown',
   };
@@ -174,7 +197,7 @@ export async function extractReceiptWithTimefitAx({ organizationId, documentId, 
   return {
     requestId,
     rawText: String(payload.extraction.rawText || ''),
-    extracted: normalizeTimefitAxExtraction(payload.extraction, payload.provider),
+    extracted: normalizeTimefitAxExtraction(payload.extraction, payload.provider, payload),
     imageContentSha256: payload.imageContentSha256 || null,
     model: payload.model,
   };

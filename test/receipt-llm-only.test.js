@@ -3,25 +3,31 @@ import assert from 'node:assert/strict';
 import {analyzeWithLlm,validateLlmResult} from '../services/timefit-ax/receipt-llm.mjs';
 import {latestReceiptLines,loadLatestReceiptLines} from '../server/domain/receipt-latest.js';
 import {receiptValidation} from '../server/domain/receipt-validation.js';
+import {confirmReceiptFields,restoreReceiptConfirmation} from '../server/domain/receipt-confirmation.js';
 import {normalizeTimefitAxExtraction,extractReceiptWithTimefitAx} from '../server/api/_timefit-ax.js';
 import {processReceiptRun,receiptRetryBlocker} from '../server/api/receipt-process.js';
 
-const receipt={documentType:'invoice',merchantName:'테스트 공급자',merchantBusinessNumber:null,transactionDate:'2026-10-01',transactionTime:null,totalAmount:60150,approvalNumber:null,cardLast4:null,currency:'KRW',rawText:'test',confidence:0.9,warnings:[],lineItems:[
+const receipt={documentType:'invoice',merchantName:'테스트 공급자',recipientName:null,merchantBusinessNumber:null,transactionDate:'2026-10-01',transactionDateKind:'transaction',transactionTime:null,totalAmount:60150,supplyAmount:null,vatAmount:null,totalAdjustmentAmount:null,approvalNumber:null,cardLast4:null,currency:'KRW',rawText:'test',printedItemCount:null,fieldIssues:[],confidence:0.9,warnings:[],lineItems:[
   {name:'알감자',quantity:2,unitPrice:1800,amount:3600},
   {name:'토마토',quantity:4,unitPrice:10500,amount:42000},
   {name:'양상추',quantity:2,unitPrice:2200,amount:4400},
   {name:'적근대',quantity:0.5,unitPrice:9800,amount:4900},
   {name:'치커리',quantity:0.5,unitPrice:4500,amount:2250},
   {name:'적양파',quantity:2,unitPrice:1500,amount:3000},
-]};
+].map(item => ({ ...item, unit:null, supplyAmount:null, vatAmount:null }))};
 test('images, not OCR text, are sent with a strict schema and store disabled',async()=>{
   let request;
-  const result=await analyzeWithLlm([{content:Buffer.from('image-fixture'),contentType:'image/jpeg'}],{apiKey:'test',model:'configured-model',fetchImpl:async(url,opts)=>{
+  const frames = [
+    {content:Buffer.from('image-fixture'),contentType:'image/jpeg',pageNumber:1,region:'full'},
+    {content:Buffer.from('image-detail'),contentType:'image/jpeg',pageNumber:1,region:'upper_right'},
+  ];
+  const result=await analyzeWithLlm(frames,{apiKey:'test',model:'configured-model',fetchImpl:async(url,opts)=>{
     assert.equal(url,'https://api.openai.com/v1/responses');request=JSON.parse(opts.body);
     return Response.json({status:'completed',model:'actual-model',output:[{content:[{type:'output_text',text:JSON.stringify(receipt)}]}]});
   }});
   assert.equal(request.input[0].content[0].type,'input_image');
   assert.match(request.input[0].content[0].image_url,/^data:image\/jpeg;base64,/);
+  assert.match(request.instructions,/2번째 이미지 · 1페이지 · 동일 페이지 오른쪽 상호 칸 확대/);
   assert.equal(request.store,false);assert.equal(request.text.format.strict,true);
   assert.equal(result.provider,'openai_image');assert.equal(result.model,'actual-model');
 });
@@ -38,6 +44,77 @@ test('six invoice rows preserve decimals and unknown tax does not create an erro
   assert.equal(v.issues.some(i=>i.code==='tax_total_mismatch'),false);
   assert.equal(n.lineItems[3].quantity,0.5);
 });
+test('taxable and exempt lines preserve their breakdown and pass review validation', () => {
+  const original = {
+    ...receipt, recipientName: '테스트 공급받는 회사', supplyAmount: 30140, vatAmount: 2877, totalAmount: 33017,
+    lineItems: [
+      { name: '로즈마리 10G/PAC', quantity: 1, unit: 'PAC', unitPrice: 1370, supplyAmount: 1370, vatAmount: 0, amount: 1370 },
+      { name: '뱅쇼 1KG/EA', quantity: 1, unit: 'EA', unitPrice: 28770, supplyAmount: 28770, vatAmount: 2877, amount: 31647 },
+    ],
+  };
+  const result = normalizeTimefitAxExtraction(validateLlmResult(original), 'codex_image');
+  assert.equal(result.merchantName, receipt.merchantName);
+  assert.equal(result.recipientName, original.recipientName);
+  assert.deepEqual(result.lineItems.map(item => [item.itemNameRaw, item.quantity, item.unit, item.supplyAmount, item.vatAmount, item.lineAmount]), [
+    ['로즈마리 10G/PAC', 1, 'PAC', 1370, 0, 1370],
+    ['뱅쇼 1KG/EA', 1, 'EA', 28770, 2877, 31647],
+  ]);
+  const valid = receiptValidation(result);
+  assert.equal(valid.validForManagerReview, true);
+  assert.equal(valid.requiresSubmitterReview, false);
+  assert.equal(receiptValidation({ ...result, lineItems: [result.lineItems[0], { ...result.lineItems[1], unitPrice: 31647 }] }).requiresSubmitterReview, false);
+
+  const incorrect = { ...result, lineItems: [result.lineItems[0], { ...result.lineItems[1], vatAmount: 2800 }] };
+  const invalid = receiptValidation(incorrect);
+  assert.equal(invalid.validForManagerReview, false);
+  assert.equal(invalid.requiresSubmitterReview, true);
+  assert.ok(invalid.issues.some(issue => issue.code === 'line_item_tax_mismatch' && issue.lineNumber === 2));
+});
+
+test('all AX merchandise rows keep their full names through normalization', () => {
+  const lineItems = Array.from({ length: 200 }, (_, index) => ({
+    ...receipt.lineItems[0], name: `상품 ${index + 1} ${'긴 규격 설명 '.repeat(30)}`.trim(),
+  }));
+  const result = normalizeTimefitAxExtraction({ ...receipt, lineItems }, 'codex_image');
+  assert.deepEqual(result.lineItems.map(item => item.itemNameRaw), lineItems.map(item => item.name));
+});
+
+test('text evidence and a missing merchandise row are distinct from matching amounts', () => {
+  const issue = { field: 'recipientName', reason: 'unreadable', pageNumber: 1, region: 'header', lineNumber: null };
+  const n = normalizeTimefitAxExtraction({ ...receipt, printedItemCount: 7, fieldIssues: [issue] }, 'codex_image');
+  const validation = receiptValidation(n);
+  assert.equal(validation.amountStatus, 'matched');
+  assert.equal(validation.requiresSubmitterReview, true);
+  assert.ok(validation.issues.some(issue => issue.code === 'line_item_count_mismatch'));
+  assert.ok(validation.issues.some(issue => issue.code === 'receipt_field_confirmation' && issue.field === 'recipientName'));
+  const blank = { name: null, quantity: null, unit: null, unitPrice: null, supplyAmount: null, vatAmount: null, amount: null };
+  const result = normalizeTimefitAxExtraction({ ...receipt, lineItems: [...receipt.lineItems, blank] }, 'codex_image');
+  assert.equal(result.lineItems.length, 7);
+  assert.ok(receiptValidation(result).issues.some(issue => issue.code === 'line_item_name_missing' && issue.lineNumber === 7));
+  const scanned = normalizeTimefitAxExtraction({ ...receipt, confidence: 0.65 }, 'codex_image');
+  assert.equal(receiptValidation(scanned).requiresSubmitterReview, false);
+});
+
+test('AX preserves printed amounts for validation and reconciles an explicit document adjustment', () => {
+  const adjusted = normalizeTimefitAxExtraction({ ...receipt, totalAmount: 60000, totalAdjustmentAmount: -150, supplyAmount: 60150, vatAmount: 0 }, 'codex_image');
+  assert.equal(receiptValidation(adjusted).requiresSubmitterReview, false);
+  const invalid = normalizeTimefitAxExtraction({ ...receipt, supplyAmount: 50000, vatAmount: 10000 }, 'codex_image');
+  assert.equal(invalid.vatAmount, 10000);
+  assert.ok(receiptValidation(invalid).issues.some(issue => issue.code === 'tax_total_mismatch'));
+});
+
+test('manual corrections follow the same receipt hash and keep their financial review', () => {
+  const original = { ...normalizeTimefitAxExtraction(receipt, 'codex_image'), imageContentSha256: 'unchanged' };
+  const confirmed = confirmReceiptFields(original, { recipientName: '받는 회사', lineItems: [{ lineNumber: 1, itemNameRaw: '알감자 특품' }] });
+  const restored = restoreReceiptConfirmation(original, confirmed);
+  assert.equal(restored.recipientName, '받는 회사');
+  assert.equal(restored.lineItems[0].itemNameRaw, '알감자 특품');
+  assert.equal(receiptValidation(restored).requiresSubmitterReview, false);
+  assert.equal(restoreReceiptConfirmation({ ...original, imageContentSha256: 'different' }, confirmed).recipientName, null);
+  const short = restoreReceiptConfirmation({ ...original, lineItems: original.lineItems.slice(1) }, confirmed);
+  assert.ok(receiptValidation(short).issues.some(issue => issue.code === 'receipt_field_confirmation' && issue.field === 'lineItems'));
+});
+
 test('actual incident pattern is blocked; unknown values are not zero',()=>{
   const n=normalizeTimefitAxExtraction({...receipt,totalAmount:7401385,lineItems:[{name:'알감자',quantity:null,unitPrice:null,amount:3},{name:'적양파',quantity:null,unitPrice:null,amount:7}]},'codex_image');
   assert.equal(n.lineItems[0].quantity,null);
@@ -51,9 +128,16 @@ test('reanalysis selects latest rows even when latest analysis has no items',()=
 });
 test('DB query filters by extraction ID before loading line items',async()=>{
   const queries=[];
-  const rows=await loadLatestReceiptLines('doc',async q=>{queries.push(q);return queries.length===1?[{id:'latest'}]:[{extraction_id:'latest'}];});
+  const rows=await loadLatestReceiptLines('doc',async q=>{
+    queries.push(q);
+    return queries.length===1
+      ? [{id:'latest',normalized_header:{lineItems:[{lineNumber:2,supplyAmount:1370,vatAmount:0}]}}]
+      : [{extraction_id:'latest',line_number:2,line_amount:1370}];
+  });
   assert.match(queries[0],/order=created_at.desc,id.desc&limit=1/);
   assert.match(queries[1],/extraction_id=eq.latest/);assert.equal(rows.length,1);
+  assert.equal(rows[0].supply_amount,1370);
+  assert.equal(rows[0].vat_amount,0);
 });
 function configure(t){
   const old={...process.env};

@@ -1,5 +1,7 @@
 import { authorizeFinance, authorizeOrganizationMember, canAccessFinanceCostCenter, financeError, financeRest, financeServerConfigured, methodNotAllowed } from './_finance-server.js';
 import { extractReceiptWithTimefitAx, normalizedRequestId } from './_timefit-ax.js';
+import { restoreReceiptConfirmation } from '../domain/receipt-confirmation.js';
+import { receiptValidation } from '../domain/receipt-validation.js';
 
 export { axBaseUrl, axTimeout, normalizeImageUrls, normalizedRequestId } from './_timefit-ax.js';
 
@@ -42,11 +44,14 @@ export default async function handler(req, res) {
     const result = await extractReceiptWithTimefitAx({ organizationId, documentId, requestId, storagePaths: sourcePages.map(page => page.storage_path) });
     const currentAuth = await authorizeDocument(req, document);
     if (!currentAuth) { const error = new Error('timefit_ax_authorization_revoked'); error.status = 403; throw error; }
-    const extraction = { ...result.extracted, rawText: result.rawText, axRequestId: result.requestId, imageContentSha256: result.imageContentSha256 };
+    const extraction = restoreReceiptConfirmation({ ...result.extracted, rawText: result.rawText, axRequestId: result.requestId,
+      imageContentSha256: result.imageContentSha256, extractionModel: result.model }, document.extracted_data);
+    const validation = receiptValidation(extraction);
     await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}&organization_id=eq.${encodeURIComponent(organizationId)}`, {
       method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({
         extracted_data: extraction, ocr_text: String(extraction.rawText || '').slice(0, 50000), processing_status: 'ready',
-        review_status: 'submitter_review', processing_error: null, document_date: extraction.transactionDate || null, processed_at: new Date().toISOString(),
+        review_status: validation.requiresSubmitterReview ? 'submitter_review' : 'manager_review', processing_error: null,
+        document_date: extraction.transactionDate || null, processed_at: new Date().toISOString(),
       }),
     });
     await financeRest('timefit_user_expense_audit_logs', {
@@ -55,7 +60,7 @@ export default async function handler(req, res) {
         before_value: document.extracted_data || null, after_value: extraction, actor_id: currentAuth.user.id, source: 'system',
       }]),
     });
-    return res.status(200).json({ ok: true, requestId, documentId, extraction });
+    return res.status(200).json({ ok: true, requestId, documentId, extraction, validation });
   } catch (error) {
     if (document && authorized) {
       await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}&organization_id=eq.${encodeURIComponent(organizationId)}`, {
