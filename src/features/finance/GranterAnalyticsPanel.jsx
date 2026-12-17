@@ -124,7 +124,7 @@ export default function GranterAnalyticsPanel({ accountId, organizationId, from,
         update({ run });
         return;
       }
-      const result = await loadGranterFinanceAnalytics({ organizationId, from, to, scope, latestSaved: afterSync });
+      const result = await loadGranterFinanceAnalytics({ organizationId, from, to, scope });
       if (version !== versionRef.current) return;
       if (!result.configured) throw new Error(result.error || 'Granter 연결 정보가 없습니다.');
       if (result.syncRequired) {
