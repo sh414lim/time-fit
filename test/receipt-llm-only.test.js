@@ -159,10 +159,12 @@ test('AX failure records failure without calling Vision or creating expenses',as
     if(value.includes('finance_documents?')&&!options.method)return Response.json([{id:'doc',organization_id:'org',mime_type:'image/jpeg',storage_path:'a.jpg'}]);
     return Response.json([]);
   });
-  await assert.rejects(processReceiptRun({organizationId:'org',documentId:'doc',runId:'run'}),/test_ax_unavailable/);
+  assert.deepEqual(await processReceiptRun({organizationId:'org',documentId:'doc',runId:'run'}),{outcomeUnknown:true});
   assert.equal(calls.some(c=>c.value.includes('vision.googleapis.com')),false);
   assert.equal(calls.some(c=>c.options.method==='POST'&&c.value.endsWith('/timefit_user_expenses')),false);
-  assert.ok(calls.some(c=>c.options.method==='PATCH'&&c.options.body.includes('"status":"failed"')));
+  const finalRun=calls.find(c=>c.options.method==='PATCH'&&c.value.includes('processing_runs?'));
+  assert.equal(JSON.parse(finalRun.options.body).status,'failed');
+  assert.equal(JSON.parse(finalRun.options.body).error_code,'receipt_outcome_unknown');
 });
 
 test('AX busy requeues the same run and unknown model execution requires review', async t => {

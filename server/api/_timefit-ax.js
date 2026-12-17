@@ -11,6 +11,15 @@ const FIELD_ISSUE_FIELDS = new Set(['document', 'merchantName', 'recipientName',
 const FIELD_ISSUE_REASONS = new Set(['unreadable', 'ambiguous', 'missing_page', 'multiple_documents']);
 const FIELD_ISSUE_REGIONS = new Set(['header', 'items', 'totals', 'page']);
 const hostList = value => new Set(String(value || '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean));
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+export const RECEIPT_OUTCOME_UNKNOWN = 'receipt_outcome_unknown';
+export const RECEIPT_OUTCOME_UNKNOWN_MESSAGE = '분석 결과를 확인하는 중입니다. 같은 영수증을 다시 분석하기 전에 관리자에게 확인을 요청해 주세요.';
+
+export function isUnconfirmedReceiptOutcome(value) {
+  // Older web releases stored the response parsing error after dispatch.
+  return [RECEIPT_OUTCOME_UNKNOWN, RECEIPT_OUTCOME_UNKNOWN_MESSAGE, 'timefit_ax_response_invalid', 'timefit_ax_response_too_large'].includes(value);
+}
 
 function isPrivateIp(hostname) {
   const host = hostname.replace(/^\[|\]$/g, '');
@@ -162,7 +171,9 @@ async function readAxPayload(response) {
   if (declared > MAX_AX_RESPONSE_BYTES) throw new Error('timefit_ax_response_too_large');
   const text = await response.text();
   if (Buffer.byteLength(text, 'utf8') > MAX_AX_RESPONSE_BYTES) throw new Error('timefit_ax_response_too_large');
-  try { return text ? JSON.parse(text) : {}; } catch { throw new Error('timefit_ax_response_invalid'); }
+  const payload = JSON.parse(text);
+  if (!isObject(payload)) throw new Error('timefit_ax_response_invalid');
+  return payload;
 }
 
 export async function extractReceiptWithTimefitAx({ organizationId, documentId, runId, requestId: suppliedRequestId, storagePaths }) {
@@ -173,8 +184,8 @@ export async function extractReceiptWithTimefitAx({ organizationId, documentId, 
   const requestId = normalizedRequestId(suppliedRequestId || `receipt:${documentId}:${runId}`, documentId);
   const url = `${resolveTimefitAxUrl()}/api/timefit/v1/receipt-sessions`;
   const timeout = axTimeout();
+  const durable = process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1';
   let response;
-  let payload;
   try {
     response = await fetch(url, {
       method: 'POST', redirect: 'error',
@@ -182,18 +193,25 @@ export async function extractReceiptWithTimefitAx({ organizationId, documentId, 
       body: JSON.stringify({ requestId, organizationId, documentId, imageUrls }),
       signal: AbortSignal.timeout(timeout),
     });
+  } catch (error) {
+    throw new Error(durable ? 'receipt_transport_interrupted' : RECEIPT_OUTCOME_UNKNOWN, { cause: error });
+  }
+  let payload;
+  try {
     payload = await readAxPayload(response);
   } catch (error) {
-    if (process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1') throw new Error('receipt_transport_interrupted', { cause: error });
-    throw error;
+    // A gateway error or an unusable success response cannot establish whether AX processed the image.
+    const code = response.ok || response.status >= 500 ? RECEIPT_OUTCOME_UNKNOWN : `timefit_ax_${response.status}`;
+    throw new Error(code, { cause: error });
   }
-  if (!response.ok || payload.state !== 'SUCCEEDED' || !payload.extraction) {
-    if (['receipt_worker_busy', 'request_in_progress', 'receipt_outcome_unknown'].includes(payload.errorCode)) throw new Error(payload.errorCode);
-    if (process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1' && response.status >= 500) throw new Error('receipt_transport_interrupted');
+  if (!response.ok || payload.state !== 'SUCCEEDED' || !isObject(payload.extraction)) {
+    if (['receipt_worker_busy', 'request_in_progress', RECEIPT_OUTCOME_UNKNOWN].includes(payload.errorCode)) throw new Error(payload.errorCode);
+    if (response.ok || (response.status >= 500 && payload.state !== 'FAILED')) throw new Error(RECEIPT_OUTCOME_UNKNOWN);
+    if (durable && response.status >= 500) throw new Error('receipt_transport_interrupted');
     throw new Error(String(payload.errorCode || payload.error || `timefit_ax_${response.status}`).slice(0, 300));
   }
   if (!['openai_image', 'codex_image'].includes(payload.provider) || typeof payload.model !== 'string' || !payload.model.trim()) throw new Error('timefit_ax_image_llm_required');
-  if (payload.requestId !== requestId) throw new Error('receipt_outcome_unknown');
+  if (payload.requestId !== requestId) throw new Error(RECEIPT_OUTCOME_UNKNOWN);
   return {
     requestId,
     rawText: String(payload.extraction.rawText || ''),

@@ -6,6 +6,7 @@ import { toBaseQuantity } from '../../../shared/costing/unitCost.js';
 import { fraction,fromDecimal,multiply,serializeFraction } from '../../../shared/costing/decimal.js';
 import { normalizeManualMoneyInput } from './manualInput.js';
 import { createReceiptSubmission,loadCostCenters,processReceiptDocument,uploadReceiptToGoogleDrive,openFinanceDocument } from '../../lib/supabase';
+import { receiptRequestFailure, receiptRequestFeedback } from '../../lib/receipt-processing-status.js';
 import { prepareReceiptFiles } from '../finance/receiptQuality.js';
 import { ImageField } from './ItemImage.jsx';
 import s from './AdminWorkspace.module.css';
@@ -163,15 +164,31 @@ export function ReceiptUploadForm({organizationId,onClose,onRefresh}){
       if(!files.length)throw new Error('영수증 이미지를 선택해 주세요.');
       const prepared=await prepareReceiptFiles(files);
       document=await createReceiptSubmission({organizationId,files:prepared,costCenterId:centerId,source:'manager_web',submissionReason:'재료 매입 증빙'});
-      setResult({id:document.id,processed:false});setMessage('원본을 저장했습니다. 분석을 요청하고 있습니다.');
-      let analysisError='';try{await processReceiptDocument({organizationId,documentId:document.id});}catch(e){analysisError=e.message||'분석 요청에 실패했습니다.';}
-      setResult({id:document.id,processed:!analysisError});
+      setResult({id:document.id,analysis:null});setMessage('원본을 저장했습니다. 분석을 요청하고 있습니다.');
+      let analysis;
+      try { analysis = receiptRequestFeedback(await processReceiptDocument({ organizationId, documentId: document.id })); }
+      catch (error) { analysis = receiptRequestFailure(error); }
+      setResult({ id: document.id, analysis });
       const archived=backup?await Promise.allSettled(files.map(file=>uploadReceiptToGoogleDrive({organizationId,file}))):[];const failed=archived.filter(r=>r.status==='rejected').length;
-      setMessage((analysisError?'원본은 저장됐으며 분석을 다시 요청할 수 있습니다. '+analysisError:'원본 등록·분석 요청을 완료했습니다. 추출 품목을 검토해 매입으로 연결해 주세요.')+(failed?` Drive 백업 ${failed}개는 실패했으며 타임핏 원본은 보존되어 있습니다.`:backup?' Drive 백업도 저장했습니다.':''));
+      setMessage((analysis.state === 'started' ? '원본 등록·분석 요청을 완료했습니다. 추출 품목을 검토해 매입으로 연결해 주세요.' : `원본은 저장됐습니다. ${analysis.message}`)+(failed?` Drive 백업 ${failed}개는 실패했으며 타임핏 원본은 보존되어 있습니다.`:backup?' Drive 백업도 저장했습니다.':''));
     }catch(e){setMessage(document?'원본은 저장됐습니다. '+e.message:e.message);if(!document)throw e;}
     finally{setBusy(false);}
   };
-  return <Modal title="영수증 등록·분석" onClose={close} busy={busy}>{result?<div className={s.dialogBody}><p role="status">{message}</p>{!result.processed&&<button type="button" className={s.primary} disabled={busy} onClick={async()=>{setBusy(true);try{await processReceiptDocument({organizationId,documentId:result.id});setResult({...result,processed:true});setMessage('같은 원본으로 분석을 다시 요청했습니다.');}catch(e){setMessage(e.message);}finally{setBusy(false);}}}>분석 다시 요청</button>}<button type="button" className={s.secondary} disabled={busy} onClick={close}>증빙 목록 확인</button></div>:<SaveForm onSave={submit} onClose={close} busy={busy} saveLabel="원본 등록·분석 요청">
+  const retry = async () => {
+    setBusy(true);
+    let analysis;
+    try {
+      const request = await processReceiptDocument({ organizationId, documentId: result.id });
+      analysis = receiptRequestFeedback(request);
+    } catch (error) {
+      analysis = receiptRequestFailure(error);
+    } finally {
+      setBusy(false);
+    }
+    setResult({ ...result, analysis });
+    setMessage(analysis.message);
+  };
+  return <Modal title="영수증 등록·분석" onClose={close} busy={busy}>{result?<div className={s.dialogBody}><p role="status">{message}</p>{result.analysis?.canRetry&&<button type="button" className={s.primary} disabled={busy} onClick={retry}>분석 다시 요청</button>}<button type="button" className={s.secondary} disabled={busy} onClick={close}>증빙 목록 확인</button></div>:<SaveForm onSave={submit} onClose={close} busy={busy} saveLabel="원본 등록·분석 요청">
     <p className={s.help}>등록된 원본으로 기존 타임핏 영수증 분석과 지출 검토를 진행합니다. 추출 품목은 확인 후 매입에 연결하며, 분석만으로 재고가 증가하지 않습니다.</p><Field label="사용 부서·섹션" value={centerId} onChange={setCenter} required><option value="">부서·섹션 선택</option>{centers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</Field>
     <div className={s.field}><label htmlFor="costing-receipt-upload">영수증 이미지 · 최대 20장</label><input id="costing-receipt-upload" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple required onChange={e=>{setFiles(Array.from(e.target.files||[]));setMessage('');}}/><small>JPG·PNG·WebP·HEIC. 분석용 이미지는 장당 7MB, 전체 60MB 이내로 준비합니다.</small></div>
     <label className={s.check}><input type="checkbox" checked={backup} onChange={e=>setBackup(e.target.checked)}/>기존 Google Drive 연결에 원본 백업</label>{message&&<p role="status">{message}</p>}

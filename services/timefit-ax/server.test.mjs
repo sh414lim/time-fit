@@ -28,6 +28,10 @@ async function temporaryReceiptDatabase(t) {
 }
 
 const validBody = { requestId: 'receipt:document-1:run-1', organizationId: 'org-1', documentId: 'doc-1', imageUrls: ['https://example.com/receipt.jpg'] };
+const lookupUrl = (base, requestId) => `${base}/api/timefit/v1/receipt-sessions/${encodeURIComponent(requestId)}`;
+const lookupReceipt = (base, requestId, transportKey = key) => (
+  fetch(lookupUrl(base, requestId), { headers: { 'X-Timefit-Ax-Key': transportKey } })
+);
 
 test('receipt text is normalized to the AX response contract', () => {
   const result = parseReceiptText('버터빌라\n2026-10-12 15:30\n사업자번호 123-45-67890\n승인번호 991122\n합계 12,300원');
@@ -75,6 +79,24 @@ test('health endpoint is public and analysis requires the shared key', async () 
   assert.equal(rejected.status, 401);
 }));
 
+test('receipt lookup authenticates before returning the status of a request', async () => withServer(
+  async () => assert.fail('GET must not analyze a receipt'),
+  async base => {
+    const url = lookupUrl(base, 'healthcheck-new-id');
+    for (const headers of [{}, { 'X-Timefit-Ax-Key': 'incorrect' }]) {
+      const rejected = await fetch(url, { headers });
+      assert.equal(rejected.status, 401);
+      assert.deepEqual(await rejected.json(), { state: 'FAILED', errorCode: 'unauthorized' });
+    }
+    const missing = await lookupReceipt(base, 'healthcheck-new-id');
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { state: 'FAILED', errorCode: 'not_found' });
+    const invalid = await lookupReceipt(base, 'receipt:invalid/path');
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).errorCode, 'invalid_request_id');
+  },
+));
+
 test('analysis succeeds and identical request IDs are idempotent', async () => {
   let calls = 0;
   await withServer(async () => {
@@ -84,7 +106,9 @@ test('analysis succeeds and identical request IDs are idempotent', async () => {
     const request = () => fetch(`${base}/api/timefit/v1/receipt-sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Timefit-Ax-Key': key }, body: JSON.stringify(validBody) });
     const first = await request(); const second = await request();
     assert.equal(first.status, 200); assert.equal(second.status, 200);
-    assert.equal((await first.json()).state, 'SUCCEEDED');
+    const saved = await first.json();
+    assert.equal(saved.state, 'SUCCEEDED');
+    assert.deepEqual(await (await lookupReceipt(base, validBody.requestId)).json(), saved);
     assert.equal(calls, 1);
   });
 });
@@ -141,6 +165,30 @@ test('Firestore idempotency recovers an expired pending lease', async () => {
   assert.equal((await store.claim(input)).state, 'claimed');
 });
 
+test('Firestore lookup reports outcome without changing claims', async () => {
+  const methods = [];
+  const firestore = fakeFirestore();
+  let clock = Date.parse('2026-10-12T00:00:00Z');
+  const store = createFirestoreIdempotencyStore({
+    tokenProvider: async () => 'token',
+    fetchImpl: (url, options) => {
+      methods.push(options.method || 'GET');
+      return firestore(url, options);
+    },
+    now: () => clock,
+  });
+  const input = { requestId: 'receipt:firestore:lookup', fingerprint: 'fingerprint-a' };
+  assert.equal((await store.lookup(input.requestId)).state, 'missing');
+  const claim = await store.claim(input);
+  assert.equal((await store.lookup(input.requestId)).state, 'pending');
+  clock += 3 * 60 * 1000;
+  assert.equal((await store.lookup(input.requestId)).state, 'unknown');
+  const payload = { requestId: input.requestId, state: 'SUCCEEDED', extraction: { totalAmount: 12300 } };
+  await store.complete({ ...input, ...claim, payload });
+  assert.deepEqual(await store.lookup(input.requestId), { state: 'cached', payload });
+  assert.deepEqual(methods, ['GET', 'POST', 'GET', 'GET', 'PATCH', 'GET']);
+});
+
 const signedImage = 'https://images.example.com/storage/v1/object/sign/timefit-finance-documents/org/receipt.jpg';
 const requiresSqlite = { skip: !process.getBuiltinModule?.('node:sqlite') };
 const sendReceipt = (base, body) => fetch(`${base}/api/timefit/v1/receipt-sessions`, {
@@ -150,10 +198,14 @@ const sendReceipt = (base, body) => fetch(`${base}/api/timefit/v1/receipt-sessio
 test('SQLite returns the original result after restart and rejects a different receipt or organization', requiresSqlite, async t => {
   const database = await temporaryReceiptDatabase(t);
   let calls = 0;
+  let imageReads = 0;
   const options = () => ({
     idempotencyStore: createSqliteIdempotencyStore(database),
     imageOrigin: 'https://images.example.com',
-    prepareImages: async urls => urls.map(url => ({ content: Buffer.from(new URL(url).pathname), contentType: 'image/jpeg' })),
+    prepareImages: async urls => {
+      imageReads += 1;
+      return urls.map(url => ({ content: Buffer.from(new URL(url).pathname), contentType: 'image/jpeg' }));
+    },
     analyzePrepared: async () => {
       calls += 1;
       return { extraction: { totalAmount: 12300 }, provider: 'openai_image', model: 'test-image' };
@@ -166,6 +218,10 @@ test('SQLite returns the original result after restart and rejects a different r
     original = await first.json();
   });
   await withConfiguredServer(options(), async base => {
+    const lookup = await lookupReceipt(base, validBody.requestId);
+    assert.equal(lookup.status, 200);
+    assert.deepEqual(await lookup.json(), original);
+    assert.equal(imageReads, 1);
     const same = { ...validBody, imageUrls: [`${signedImage}?token=renewed`] };
     const replay = await sendReceipt(base, same);
     assert.equal(replay.status, 200);
@@ -190,8 +246,11 @@ test('SQLite only recovers expired claims that had not dispatched a model reques
 
   const after = createSqliteIdempotencyStore(path, { now });
   try {
-    assert.equal(after.claim(dispatched).state, 'pending');
+    assert.equal(after.lookup(dispatched.requestId).state, 'pending');
     time = 61_000;
+    assert.equal(after.lookup(pending.requestId).state, 'missing');
+    assert.equal(after.lookup(dispatched.requestId).state, 'unknown');
+    assert.equal(after.lookup(dispatched.requestId).state, 'unknown');
     const newClaim = after.claim(pending);
     assert.equal(newClaim.state, 'claimed');
     assert.notEqual(newClaim.owner, firstClaim.owner);
@@ -222,9 +281,15 @@ test('SQLite bounds simultaneous analysis and preserves an uncertain model respo
       const busy = await sendReceipt(base, { ...body, requestId: 'different-run' });
       assert.equal(busy.status, 503);
       assert.equal((await busy.json()).errorCode, 'receipt_worker_busy');
+      const pending = await lookupReceipt(base, body.requestId);
+      assert.equal(pending.status, 409);
+      assert.equal((await pending.json()).errorCode, 'request_in_progress');
       assert.equal((await fetch(`${base}/health`)).status, 200);
     } finally { result.reject(new Error('model_connection_closed')); }
     assert.equal((await (await first).json()).errorCode, 'receipt_outcome_unknown');
+    const unknown = await lookupReceipt(base, body.requestId);
+    assert.equal(unknown.status, 503);
+    assert.equal((await unknown.json()).errorCode, 'receipt_outcome_unknown');
     assert.equal((await (await sendReceipt(base, body)).json()).errorCode, 'receipt_outcome_unknown');
     assert.equal(calls, 1);
   });

@@ -2,7 +2,7 @@ http:
   routers:
     timefit-ax-receipt:
       entryPoints: [web]
-      rule: "Method(`POST`) && Path(`/api/timefit/v1/receipt-sessions`)"
+      rule: "(Method(`POST`) && Path(`/api/timefit/v1/receipt-sessions`)) || (Method(`GET`) && PathRegexp(`^/api/timefit/v1/receipt-sessions/([A-Za-z0-9:_-]|%3[Aa]){8,200}$`))"
       service: timefit-ax-receipt
   services:
     timefit-ax-receipt:

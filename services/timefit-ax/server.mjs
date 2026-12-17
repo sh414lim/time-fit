@@ -17,6 +17,8 @@ const MAX_CACHE_ENTRIES = 500;
 const IDEMPOTENCY_COLLECTION = 'timefit_ax_idempotency';
 const IDEMPOTENCY_LEASE_MS = 2 * 60 * 1000;
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const RECEIPT_SESSIONS_PATH = '/api/timefit/v1/receipt-sessions';
+const RECEIPT_LOOKUP_PREFIX = RECEIPT_SESSIONS_PATH + '/';
 const REQUEST_ID = /^[A-Za-z0-9:_-]{8,200}$/;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/tiff', 'application/pdf']);
 
@@ -275,6 +277,11 @@ export function createMemoryIdempotencyStore() {
     if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
   };
   return {
+    async lookup(requestId) {
+      const known = cache.get(requestId);
+      if (known) return { state: 'cached', payload: known.payload };
+      return { state: pending.has(requestId) ? 'pending' : 'missing' };
+    },
     async claim({ requestId, fingerprint }) {
       const known = cache.get(requestId);
       if (known?.fingerprint !== undefined && known.fingerprint !== fingerprint) return { state: 'conflict' };
@@ -322,6 +329,10 @@ export function createFirestoreIdempotencyStore({
   };
   const unavailable = code => Object.assign(new Error(code), { status: 503 });
   const documentUrl = requestId => `${documentsUrl}/${createHash('sha256').update(requestId).digest('hex')}`;
+  const cachedResult = fields => {
+    try { return { state: 'cached', payload: JSON.parse(firestoreValue(fields, 'payloadJson') || '') }; }
+    catch { throw unavailable('idempotency_store_payload_invalid'); }
+  };
   const pendingDocument = ({ requestId, fingerprint, owner }) => ({
     fields: {
       requestId: { stringValue: requestId }, fingerprint: { stringValue: fingerprint }, owner: { stringValue: owner }, state: { stringValue: 'PENDING' },
@@ -342,10 +353,7 @@ export function createFirestoreIdempotencyStore({
     const fields = existing.body.fields || {};
     if (firestoreValue(fields, 'fingerprint') !== fingerprint) return { state: 'conflict' };
     const state = firestoreValue(fields, 'state');
-    if (state === 'SUCCEEDED') {
-      try { return { state: 'cached', payload: JSON.parse(firestoreValue(fields, 'payloadJson') || '') }; }
-      catch { throw unavailable('idempotency_store_payload_invalid'); }
-    }
+    if (state === 'SUCCEEDED') return cachedResult(fields);
     const leaseExpiresAt = Date.parse(firestoreValue(fields, 'leaseExpiresAt') || '');
     if (state === 'PENDING' && Number.isFinite(leaseExpiresAt) && leaseExpiresAt > now()) return { state: 'pending' };
     if (!retry || !existing.body.updateTime) throw unavailable('idempotency_store_stale_claim');
@@ -357,6 +365,16 @@ export function createFirestoreIdempotencyStore({
 
   return {
     claim,
+    async lookup(requestId) {
+      const existing = await call(documentUrl(requestId));
+      if (existing.response.status === 404) return { state: 'missing' };
+      if (!existing.response.ok) throw unavailable(`idempotency_store_read_${existing.response.status}`);
+      const fields = existing.body.fields || {};
+      const state = firestoreValue(fields, 'state');
+      if (state === 'SUCCEEDED') return cachedResult(fields);
+      const leaseExpiresAt = Date.parse(firestoreValue(fields, 'leaseExpiresAt') || '');
+      return { state: state === 'PENDING' && leaseExpiresAt > now() ? 'pending' : 'unknown' };
+    },
     async complete({ requestId, owner, updateTime, payload }) {
       const query = new URLSearchParams();
       for (const field of ['state', 'payloadJson', 'expireAt']) query.append('updateMask.fieldPaths', field);
@@ -389,6 +407,25 @@ function defaultIdempotencyStore() {
   }
 }
 
+async function lookupReceipt(res, idempotencyStore, id) {
+  let requestId;
+  try { requestId = decodeURIComponent(id); }
+  catch { return json(res, 400, { state: 'FAILED', errorCode: 'invalid_request_id' }); }
+  if (!REQUEST_ID.test(requestId)) return json(res, 400, { state: 'FAILED', errorCode: 'invalid_request_id' });
+  try {
+    const result = await idempotencyStore.lookup(requestId);
+    switch (result.state) {
+      case 'cached': return json(res, 200, result.payload);
+      case 'missing': return json(res, 404, { state: 'FAILED', errorCode: 'not_found' });
+      case 'pending': return json(res, 409, { state: 'FAILED', errorCode: 'request_in_progress' });
+      case 'unknown': return json(res, 503, { state: 'FAILED', errorCode: 'receipt_outcome_unknown' });
+    }
+  } catch {
+    console.error('timefit_ax_lookup_failed');
+  }
+  return json(res, 503, { state: 'FAILED', errorCode: 'receipt_lookup_unavailable' });
+}
+
 export function createTimefitAxServer({
   transportKey = process.env.TIMEFIT_AX_TRANSPORT_KEY,
   imageOrigin = process.env.TIMEFIT_AX_IMAGE_ORIGIN,
@@ -405,8 +442,11 @@ export function createTimefitAxServer({
   let closeWhenIdle = false;
   const server = http.createServer(durable ? { requestTimeout: 10_000, connectionsCheckingInterval: 1000 } : {}, async (req, res) => {
     if (req.method === 'GET' && (req.url === '/health' || req.url === '/healthz')) return json(res, 200, { ok: true, service: 'timefit-ax', provider: (process.env.TIMEFIT_AX_LLM_BACKEND || 'openai') === 'codex' ? 'codex_image' : 'openai_image' });
-    if (req.method !== 'POST' || req.url !== '/api/timefit/v1/receipt-sessions') return json(res, 404, { state: 'FAILED', errorCode: 'not_found' });
+    const isLookup = req.method === 'GET' && req.url.startsWith(RECEIPT_LOOKUP_PREFIX);
+    const isAnalysis = req.method === 'POST' && req.url === RECEIPT_SESSIONS_PATH;
+    if (!isLookup && !isAnalysis) return json(res, 404, { state: 'FAILED', errorCode: 'not_found' });
     if (!safeEqual(req.headers['x-timefit-ax-key'], transportKey)) return json(res, 401, { state: 'FAILED', errorCode: 'unauthorized' });
+    if (isLookup) return lookupReceipt(res, idempotencyStore, req.url.slice(RECEIPT_LOOKUP_PREFIX.length));
     if (durable && busy) return json(res, 503, { state: 'FAILED', errorCode: 'receipt_worker_busy' });
     if (durable) busy = true;
     const signal = durable ? AbortSignal.timeout(REQUEST_DEADLINE_MS) : undefined;

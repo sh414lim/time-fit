@@ -45,6 +45,15 @@ export function createSqliteIdempotencyStore(path, { now = Date.now } = {}) {
   const releaseClaim = db.prepare("DELETE FROM receipt_requests WHERE request_id = ? AND owner = ? AND state = 'claimed'");
 
   return {
+    lookup(requestId) {
+      const row = find.get(requestId);
+      if (!row) return { state: 'missing' };
+      if (row.state === 'succeeded') return { state: 'cached', payload: JSON.parse(row.payload) };
+      if (row.state === 'unknown') return { state: 'unknown' };
+      if (row.lease_until > now()) return { state: 'pending' };
+      // An expired undispatched claim can be retried. A lost dispatch is uncertain.
+      return { state: row.state === 'dispatching' ? 'unknown' : 'missing' };
+    },
     claim({ requestId, fingerprint }) {
       db.exec('BEGIN IMMEDIATE');
       try {

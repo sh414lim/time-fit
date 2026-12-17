@@ -11,6 +11,7 @@ import {
   processReceiptDocument,
   uploadReceiptToGoogleDrive,
 } from '../../lib/supabase';
+import { receiptProcessingIssue, receiptRequestFailure, receiptRequestFeedback } from '../../lib/receipt-processing-status.js';
 import { inspectReceiptImage, prepareReceiptFiles, receiptPhotoGroups } from './receiptQuality';
 import ReceiptLineItems, { readReceiptEdits } from './ReceiptLineItems';
 import ReceiptSourceEvidence from './ReceiptSourceEvidence';
@@ -18,9 +19,9 @@ import ReceiptSourceEvidence from './ReceiptSourceEvidence';
 const processing = new Set(['uploaded', 'queued', 'processing']);
 const money = value => `${Number(value || 0).toLocaleString('ko-KR')}원`;
 
-const statusInfo = item => {
+const statusInfo = (item, issue) => {
   if (item.review_status === 'approved') return ['처리 완료', 'complete'];
-  if (item.processing_status === 'failed') return ['자동 인식 확인 필요', 'attention'];
+  if (item.processing_status === 'failed') return [issue?.title || '자동 인식 확인 필요', 'attention'];
   if (processing.has(item.processing_status)) return ['내용 확인 중', 'processing'];
   if (item.review_status === 'change_requested') return ['수정 요청이 왔어요', 'attention'];
   if (item.review_status === 'submitter_review') return ['내용 확인 필요', 'attention'];
@@ -49,10 +50,11 @@ function ReceiptCorrection({ organizationId, detail, centers, busy, onClose, onC
   const document = detail.document;
   const extracted = document.extracted_data || {};
   const validation = detail.extraction?.validation_result || {};
+  const hasResult = document.processing_status === 'ready' || Boolean(detail.extraction);
   const editable = document.processing_status === 'ready' && ['submitter_review', 'change_requested'].includes(document.review_status);
   const dateLabel = dateLabels[extracted.transactionDateKind] || '거래일';
   return <section className="receipt-result-review" aria-labelledby="receipt-result-title">
-    <div className="receipt-result-head"><div><b id="receipt-result-title">영수증 추출 결과</b>
+    <div className="receipt-result-head"><div><b id="receipt-result-title">{hasResult ? '영수증 추출 결과' : '영수증 원본'}</b>
       {validation.amountStatus === 'matched' && <span>금액 검산 통과</span>}
       {validation.amountStatus === 'review' && <span>금액 확인 필요</span>}
     </div><button type="button" className="outline" onClick={onClose}>닫기</button></div>
@@ -72,7 +74,7 @@ function ReceiptCorrection({ organizationId, detail, centers, busy, onClose, onC
       {!editLines && detail.lineItems?.length > 0 && <button type="button" className="outline" onClick={() => setEditLines(true)}>품목 수정</button>}
       <ReceiptLineItems lines={detail.lineItems} issues={extracted.fieldIssues} editable={editLines}/>
       <button className="cta" disabled={busy}>{busy ? '저장 중…' : '수정 내용 제출'}</button>
-    </form> : <>
+    </form> : hasResult && <>
       <dl className="receipt-result-values">
         {[
           ['공급사', extracted.merchantName], ['공급받는 회사', extracted.recipientName], [dateLabel, extracted.transactionDate],
@@ -112,7 +114,7 @@ export default function EmployeeReceiptSubmission({ organizationId, employee }) 
     setCenters(nextCenters);
     setDriveFiles(nextDriveFiles);
   };
-  useEffect(() => { refresh().catch(error => setMessage(error.message || '영수증 제출 내역을 불러오지 못했습니다.')); }, [organizationId, employee?.id]);
+  useEffect(() => { refresh().catch(() => setMessage('영수증 제출 내역을 불러오지 못했습니다.')); }, [organizationId, employee?.id]);
   useEffect(() => {
     if (!documents.some(item => processing.has(item.processing_status))) return undefined;
     const timer = window.setInterval(() => refresh().catch(() => {}), 5000);
@@ -162,10 +164,14 @@ export default function EmployeeReceiptSubmission({ organizationId, employee }) 
       setFiles(remaining.flat());
       if (!remaining.length) formElement.reset();
       await refresh().catch(() => {});
-      let analysisFailed = 0;
+      const analysisNotices = new Map();
       for (const { document } of submitted) {
-        try { await processReceiptDocument({ organizationId, documentId: document.id }); }
-        catch { analysisFailed += 1; }
+        let analysis;
+        try { analysis = receiptRequestFeedback(await processReceiptDocument({ organizationId, documentId: document.id })); }
+        catch (error) { analysis = receiptRequestFailure(error); }
+        if (analysis.state !== 'started') {
+          analysisNotices.set(analysis.message, (analysisNotices.get(analysis.message) || 0) + 1);
+        }
       }
       const archive = await archiveFilesToDrive(organizationId, submitted.flatMap(item => item.originals));
       setDriveFiles(current => [...archive.uploaded, ...current.filter(item => !archive.uploaded.some(uploaded => uploaded.id === item.id))]);
@@ -173,12 +179,12 @@ export default function EmployeeReceiptSubmission({ organizationId, employee }) 
         `${submitted.length}건 접수 완료`,
         duplicates ? `${duplicates}건은 이미 접수된 영수증입니다.` : '',
         remaining.length ? `${remaining.length}건은 저장하지 못했습니다. 남은 사진을 다시 제출해 주세요.` : '',
-        analysisFailed ? `${analysisFailed}건은 최근 제출에서 분석을 다시 요청해 주세요.` : '',
+        ...Array.from(analysisNotices, ([notice, count]) => `${count}건 · ${notice}`),
         archive.failed ? `Drive 백업 ${archive.failed}장 실패` : '',
       ].filter(Boolean).join(' · '));
-      await refresh();
-    } catch (error) {
-      setMessage(error.message || '영수증 처리 상태를 확인하지 못했습니다.');
+      await refresh().catch(() => {});
+    } catch {
+      setMessage('영수증 처리 상태를 확인하지 못했습니다.');
       await refresh().catch(() => {});
     } finally {
       setBusy(false);
@@ -196,19 +202,25 @@ export default function EmployeeReceiptSubmission({ organizationId, employee }) 
     setBusy(true);
     setMessage('영수증 분석을 다시 요청하고 있어요.');
     try {
-      await processReceiptDocument({ organizationId, documentId: document.id });
-      setMessage('분석을 다시 요청했습니다. 처리 상태는 자동으로 갱신됩니다.');
-      await refresh();
+      const result = await processReceiptDocument({ organizationId, documentId: document.id });
+      setMessage(receiptRequestFeedback(result).message);
     } catch (error) {
-      setMessage(error.message || '영수증 분석을 다시 요청하지 못했습니다.');
+      setMessage(receiptRequestFailure(error).message);
     } finally {
+      await refresh().catch(() => {});
       setBusy(false);
     }
+  };
+  const checkStatus = async () => {
+    setBusy(true);
+    try { await refresh(); setMessage('최근 제출의 처리 상태를 갱신했어요.'); }
+    catch { setMessage('영수증 제출 내역을 불러오지 못했습니다.'); }
+    finally { setBusy(false); }
   };
   const openDetail = async document => {
     setBusy(true);
     try { setDetail(await loadReceiptSubmission({ organizationId, documentId: document.id })); }
-    catch (error) { setMessage(error.message || '인식 결과를 불러오지 못했습니다.'); }
+    catch { setMessage('인식 결과를 불러오지 못했습니다.'); }
     finally { setBusy(false); }
   };
   const confirm = async event => {
@@ -254,9 +266,15 @@ export default function EmployeeReceiptSubmission({ organizationId, employee }) 
         <div className="receipt-submit-fields"><label>부서·섹션<select name="costCenterId" required defaultValue={defaultCenterId} key={defaultCenterId}><option value="">선택</option>{centers.map(center => <option key={center.id} value={center.id}>{centerLabel(center, centers)}</option>)}</select></label><label>결제수단<select name="paymentMethod" required defaultValue="corporate_card"><option value="corporate_card">법인카드</option><option value="personal_card">개인카드</option><option value="cash">현금</option><option value="bank_transfer">계좌이체</option><option value="other">기타</option></select></label><label>지출 목적 <input name="reason" maxLength="200" placeholder="선택 · 예: 주방 식자재 구입"/></label></div>
         <button className="cta receipt-submit-button" disabled={busy || !files.length || !centers.length}>{busy ? '처리 요청 중…' : '영수증 제출'}</button>
       </form>
-      {message && <p className={/못|필요|확인|낮|흐|어두|반사|실패/.test(message) ? 'receipt-submit-message error' : 'receipt-submit-message'}>{message}</p>}
+      {message && <p role="status" className={/못|필요|확인|낮|흐|어두|반사|실패/.test(message) ? 'receipt-submit-message error' : 'receipt-submit-message'}>{message}</p>}
       {driveFiles.length > 0 && <p className="receipt-drive-backup"><a href={driveFiles[0].webViewLink} target="_blank" rel="noreferrer">최근 Google Drive 원본 열기</a></p>}
     </section>
-    <section className="card full-card"><div className="card-title"><div><h2>최근 제출</h2><p>확인이 필요한 영수증이 먼저 표시됩니다.</p></div><span className="count">{documents.length}</span></div>{documents.length ? <div className="employee-receipt-history">{[...documents].sort((a, b) => Number(['submitter_review', 'change_requested'].includes(b.review_status)) - Number(['submitter_review', 'change_requested'].includes(a.review_status)) || new Date(b.created_at) - new Date(a.created_at)).map(item => { const [label, tone] = statusInfo(item); const needsCorrection = ['submitter_review', 'change_requested'].includes(item.review_status); const canRetry = item.processing_status === 'failed' || item.processing_status === 'uploaded'; return <article key={item.id} className={needsCorrection || canRetry ? 'needs-action' : ''}><div><b>{item.extracted_data?.merchantName || item.title}</b><span>{new Date(item.created_at).toLocaleString('ko-KR')}{item.extracted_data?.totalAmount ? ` · ${money(item.extracted_data.totalAmount)}` : ''}{item.page_count > 1 ? ` · ${item.page_count}장` : ''}</span>{item.change_request_reason && <small>{item.change_request_reason}</small>}</div><div className="receipt-history-actions"><em className={tone}>{label}</em>{item.processing_status === 'ready' && <button className="outline" disabled={busy} onClick={() => openDetail(item)}>{needsCorrection ? '내용 확인' : '추출 결과'}</button>}{canRetry && <button className="outline" disabled={busy} onClick={() => retry(item)}>분석 다시 요청</button>}</div></article>; })}</div> : <div className="empty-schedule"><b>아직 제출한 영수증이 없어요.</b><span>결제 직후 촬영하면 누락 없이 처리할 수 있습니다.</span></div>}</section>
+    <section className="card full-card"><div className="card-title"><div><h2>최근 제출</h2><p>확인이 필요한 영수증이 먼저 표시됩니다.</p></div><span className="count">{documents.length}</span></div>{documents.length ? <div className="employee-receipt-history">{[...documents].sort((a, b) => Number(['submitter_review', 'change_requested'].includes(b.review_status)) - Number(['submitter_review', 'change_requested'].includes(a.review_status)) || new Date(b.created_at) - new Date(a.created_at)).map(item => {
+      const issue = item.processing_status === 'failed' ? receiptProcessingIssue(item.processing_error) : null;
+      const [label, tone] = statusInfo(item, issue);
+      const needsCorrection = ['submitter_review', 'change_requested'].includes(item.review_status);
+      const canRetry = ['failed', 'uploaded'].includes(item.processing_status) && (!issue || issue.canRetry);
+      return <article key={item.id} className={needsCorrection || canRetry || issue ? 'needs-action' : ''}><div><b>{item.extracted_data?.merchantName || item.title}</b><span>{new Date(item.created_at).toLocaleString('ko-KR')}{item.extracted_data?.totalAmount ? ` · ${money(item.extracted_data.totalAmount)}` : ''}{item.page_count > 1 ? ` · ${item.page_count}장` : ''}</span>{item.change_request_reason && <small>{item.change_request_reason}</small>}{issue && <small>{issue.message}</small>}</div><div className="receipt-history-actions"><em className={tone}>{label}</em>{item.processing_status === 'ready' && <button className="outline" disabled={busy} onClick={() => openDetail(item)}>{needsCorrection ? '내용 확인' : '추출 결과'}</button>}{item.processing_status === 'failed' && <button className="outline" disabled={busy} onClick={() => openDetail(item)}>원본 보기</button>}{canRetry && <button className="outline" disabled={busy} onClick={() => retry(item)}>분석 다시 요청</button>}{issue && !canRetry && <button className="outline" disabled={busy} onClick={checkStatus}>처리 상태 확인</button>}</div></article>;
+    })}</div> : <div className="empty-schedule"><b>아직 제출한 영수증이 없어요.</b><span>결제 직후 촬영하면 누락 없이 처리할 수 있습니다.</span></div>}</section>
   </>;
 }

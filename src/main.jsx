@@ -15,6 +15,7 @@ import { OperationsHome, WeeklyFeedback, AttendanceIssueList, CardReviewList } f
 import { correctAttendance } from './features/operations/operationsApi';
 import { attendanceIssues, payrollAttendanceRange, staffTodayStatus } from '../shared/operations.js';
 import { invalidateViewCache, readViewCache, writeViewCache } from './lib/viewCache';
+import { receiptRequestFailure, receiptRequestFeedback } from './lib/receipt-processing-status.js';
 import { groupStaffByPayType, groupStaffByPayTypeAndWorkArea } from './lib/staffGrouping';
 import { EMPLOYEE_ATTENDANCE_ACTIONS, attendanceActionForEmployee, attendanceActionLabel } from './lib/employeeAttendanceState';
 import { hasCurrentManagementPermission, managementActionErrorMessage, MANAGEMENT_ACCESS_CHANGED_MESSAGE } from './lib/managementAccess';
@@ -5773,28 +5774,28 @@ function ManagerReceiptUpload({ organizationId, onClose, onProcessed, onOpenRevi
         submissionReason: String(form.get("reason") || "").trim(),
         source: "manager_web",
       });
-      let processingStarted = true;
+      let analysis;
       try {
-        await processReceiptDocument({ organizationId, documentId: document.id });
-      } catch {
-        processingStarted = false;
+        analysis = receiptRequestFeedback(await processReceiptDocument({ organizationId, documentId: document.id }));
+      } catch (error) {
+        analysis = receiptRequestFailure(error);
       }
       const archiveResults = await Promise.allSettled(selectedFiles.map((file) => uploadReceiptToGoogleDrive({ organizationId, file })));
       const archived = archiveResults.filter((item) => item.status === "fulfilled").map((item) => item.value);
       const archiveFailed = archiveResults.length - archived.length;
       setDriveFiles((current) => [...archived, ...current.filter((item) => !archived.some((next) => next.id === item.id))]);
-      setResult({ documentId: document.id, archived, archiveFailed, processingStarted });
+      setResult({ documentId: document.id, archived, analysis });
       setFiles([]);
-      setMessage(!processingStarted
-        ? `금융 원본과 Drive 백업은 저장됐지만 분석 요청을 시작하지 못했습니다. 검토함에서 다시 분석해 주세요. (${document.id})`
-        : archiveFailed
-          ? `분석 처리를 시작했습니다. Drive 백업 ${archiveFailed}개는 실패했지만 금융 원본은 안전하게 저장됐습니다.`
-          : "분석, 지출 생성, 카드 대조 및 검토함 등록을 시작했습니다.");
+      const notice = analysis.state === "started"
+        ? "분석, 지출 생성, 카드 대조 및 검토함 등록을 시작했습니다."
+        : `금융 원본을 저장했습니다. ${analysis.message}`;
+      setMessage(notice + (archiveFailed ? ` Drive 백업 ${archiveFailed}개는 실패했지만 금융 원본은 안전하게 저장됐습니다.` : ""));
       onProcessed?.(document.id);
     } catch (error) {
       if (document) {
-        setResult({ documentId: document.id, archived: [], archiveFailed: 0, processingStarted: false });
-        setMessage(`금융 원본은 저장됐지만 분석 요청을 시작하지 못했습니다. 검토함에서 다시 분석해 주세요. (${document.id})`);
+        const analysis = receiptRequestFailure(error);
+        setResult({ documentId: document.id, archived: [], analysis });
+        setMessage(`금융 원본을 저장했습니다. ${analysis.message}`);
         onProcessed?.(document.id);
       } else {
         setMessage(error.message || "영수증을 등록하지 못했습니다.");
@@ -5807,34 +5808,35 @@ function ManagerReceiptUpload({ organizationId, onClose, onProcessed, onOpenRevi
     if (!result?.documentId) return;
     setBusy(true);
     setMessage("분석 작업을 다시 요청하고 있어요.");
+    let analysis;
     try {
-      await processReceiptDocument({ organizationId, documentId: result.documentId });
-      setResult((current) => ({ ...current, processingStarted: true }));
-      setMessage("분석 작업을 다시 요청했습니다. 검토함에서 처리 상태를 확인해 주세요.");
-      onProcessed?.(result.documentId);
+      const response = await processReceiptDocument({ organizationId, documentId: result.documentId });
+      analysis = receiptRequestFeedback(response);
     } catch (error) {
-      setMessage(error.message || "분석 작업을 다시 요청하지 못했습니다.");
+      analysis = receiptRequestFailure(error);
     } finally {
       setBusy(false);
     }
+    setResult((current) => ({ ...current, analysis }));
+    setMessage(analysis.message);
+    onProcessed?.(result.documentId);
   };
+  const hasNewRequest = result?.analysis.state === "started";
   return (
     <Modal
       title="영수증 업로드"
       onClose={busy ? undefined : onClose}
       variant="manager-receipt-modal"
     >
-      <p className="modal-text">
+      {!result && <p className="modal-text">
         원본 등록 후 Timefit AX 분석, 지출 생성, 카드 대조와 검토함 등록을 자동으로 시작합니다. Google Drive에도 원본을 백업합니다.
-      </p>
+      </p>}
       {result ? (
-        <div className="manager-receipt-success" role="status">
-          <span className="manager-receipt-success-icon" aria-hidden="true">
-            {result.processingStarted ? "✓" : "!"}
-          </span>
+        <div className={hasNewRequest ? "manager-receipt-success" : "manager-receipt-form"} role="status">
+          {hasNewRequest && <span className="manager-receipt-success-icon" aria-hidden="true">✓</span>}
           <div>
-            <b>{result.processingStarted ? "실제 처리 요청 완료" : "원본 등록 완료 · 분석 재시도 필요"}</b>
-            <p>{message}</p>
+            <b>{result.analysis.title}</b>
+            <p className={hasNewRequest ? undefined : "manager-receipt-message"}>{message}</p>
             <small>문서 ID: {result.documentId}</small>
           </div>
           {result.archived.map((file, index) => (
@@ -5848,10 +5850,11 @@ function ManagerReceiptUpload({ organizationId, onClose, onProcessed, onOpenRevi
               {index + 1}. {file.name || "영수증 원본"} 열기
             </a>
           ))}
-          {!result.processingStarted && <button type="button" className="submit" disabled={busy} onClick={retry}>{busy ? "재요청 중…" : "분석 다시 요청"}</button>}
+          {result.analysis.canRetry && <button type="button" className="submit" disabled={busy} onClick={retry}>{busy ? "재요청 중…" : "분석 다시 요청"}</button>}
           <button
             type="button"
             className="outline"
+            disabled={busy}
             onClick={() => {
               setResult(null);
               setMessage("");
@@ -5859,7 +5862,7 @@ function ManagerReceiptUpload({ organizationId, onClose, onProcessed, onOpenRevi
           >
             다른 영수증 업로드
           </button>
-          <button type="button" className="submit" onClick={onOpenReview}>
+          <button type="button" className="submit" disabled={busy} onClick={onOpenReview}>
             검토함에서 확인
           </button>
         </div>

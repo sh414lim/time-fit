@@ -44,12 +44,13 @@ test('AX 요청 식별자와 타임아웃은 제한 범위를 적용한다', () 
 test('인증된 제출자의 AX 성공 결과를 저장하고 감사 로그를 남긴다', async t => {
   configure();
   const calls = [];
+  const document = { id: 'doc-1', organization_id: 'org-1', uploaded_by: 'user-1', extracted_data: null, storage_path: 'org-1/doc-1.jpg', mime_type: 'image/jpeg', processing_status: 'uploaded', review_status: 'submitted', processed_at: null };
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     const value = String(url); calls.push({ value, options });
     if (value.includes('/auth/v1/user')) return jsonResponse({ id: 'user-1' });
     if (value.includes('/timefit_user_memberships')) return jsonResponse([{ organization_id: 'org-1', role: 'employee' }]);
     if (value.includes('/timefit_user_finance_documents?') && (!options.method || options.method === 'GET')) {
-      return jsonResponse([{ id: 'doc-1', organization_id: 'org-1', uploaded_by: 'user-1', extracted_data: null, storage_path: 'org-1/doc-1.jpg', mime_type: 'image/jpeg', processing_status: 'uploaded', review_status: 'submitted' }]);
+      return jsonResponse([document]);
     }
     if (value.includes('/timefit_user_finance_document_pages?')) return jsonResponse([]);
     if (value.includes('/storage/v1/object/sign/timefit-finance-documents/')) return jsonResponse({ signedURL: '/object/sign/timefit-finance-documents/org-1/doc-1.jpg?token=test' });
@@ -58,20 +59,39 @@ test('인증된 제출자의 AX 성공 결과를 저장하고 감사 로그를 �
       assert.equal(options.headers['X-Timefit-Ax-Key'], 'a'.repeat(32));
       return jsonResponse({ requestId: JSON.parse(options.body).requestId, state: 'SUCCEEDED', provider: 'codex_image', model: 'codex-cli', extraction: { merchantName: '상점', transactionDate: '2026-10-08', totalAmount: 12000, rawText: '영수증' }, imageContentSha256: 'abc' });
     }
-    if (value.includes('/timefit_user_finance_documents?') && options.method === 'PATCH') return jsonResponse(null);
+    if (value.includes('/timefit_user_finance_documents?') && options.method === 'PATCH') {
+      Object.assign(document, JSON.parse(options.body));
+      return jsonResponse(options.headers.Prefer === 'return=representation' ? [{ id: document.id }] : null);
+    }
     if (value.endsWith('/rest/v1/timefit_user_expense_audit_logs')) return jsonResponse(null, 201);
     throw new Error(`unexpected_fetch:${value}`);
   });
   const res = responseRecorder();
-  await handler({ method: 'POST', headers: { authorization: 'Bearer user-token' }, body: {
+  const request = { method: 'POST', headers: { authorization: 'Bearer user-token' }, body: {
     organizationId: 'org-1', documentId: 'doc-1', imageUrl: 'https://storage.example.com/receipt.jpg', requestId: 'receipt:doc-1:test',
-  } }, res);
+  } };
+  await handler(request, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.extraction.extractionProvider, 'timefit_ax_codex');
   const patches = calls.filter(call => call.value.includes('/timefit_user_finance_documents?') && call.options.method === 'PATCH').map(call => JSON.parse(call.options.body));
   assert.equal(patches[0].processing_status, 'processing');
   assert.equal(patches.at(-1).processing_status, 'ready');
   assert.ok(calls.some(call => call.value.endsWith('/rest/v1/timefit_user_expense_audit_logs')));
+  const completed = calls.length;
+  for (let count = 0; count < 2; count++) {
+    const replay = responseRecorder();
+    await handler(request, replay);
+    assert.equal(replay.statusCode, 200);
+    assert.equal(replay.body.duplicateRequest, true);
+    assert.deepEqual(replay.body.extraction, res.body.extraction);
+  }
+  const callsAfterCompletion = calls.slice(completed);
+  assert.deepEqual({
+    analysis: callsAfterCompletion.filter(call => call.value.includes('receipt-sessions')).length,
+    saves: callsAfterCompletion.filter(call => call.options.method === 'PATCH').length,
+    audits: callsAfterCompletion.filter(call => call.value.endsWith('timefit_user_expense_audit_logs')).length,
+    signing: callsAfterCompletion.filter(call => call.value.includes('/storage/')).length,
+  }, { analysis: 0, saves: 0, audits: 0, signing: 0 });
 });
 
 test('AX 실패 시 영수증을 실패 상태로 기록한다', async t => {
@@ -86,7 +106,10 @@ test('AX 실패 시 영수증을 실패 상태로 기록한다', async t => {
     }
     if (value.includes('/timefit_user_finance_document_pages?')) return jsonResponse([]);
     if (value.includes('/storage/v1/object/sign/timefit-finance-documents/')) return jsonResponse({ signedURL: '/object/sign/timefit-finance-documents/org-1/doc-1.jpg?token=test' });
-    if (value.includes('/timefit_user_finance_documents?') && options.method === 'PATCH') { patches.push(JSON.parse(options.body)); return jsonResponse(null); }
+    if (value.includes('/timefit_user_finance_documents?') && options.method === 'PATCH') {
+      patches.push(JSON.parse(options.body));
+      return jsonResponse(options.headers.Prefer === 'return=representation' ? [{ id: 'doc-1' }] : null);
+    }
     if (value === 'https://ax.example.com/api/timefit/v1/receipt-sessions') return jsonResponse({ state: 'FAILED', errorCode: 'analysis_failed' }, 502);
     throw new Error(`unexpected_fetch:${value}`);
   });

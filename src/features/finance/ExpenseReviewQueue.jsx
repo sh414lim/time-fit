@@ -13,6 +13,7 @@ import {
   updateExpenseDraft,
 } from '../../lib/supabase';
 import { readViewCache, writeViewCache } from '../../lib/viewCache';
+import { receiptProcessingIssue, receiptRequestFailure, receiptRequestFeedback } from '../../lib/receipt-processing-status.js';
 import ReceiptLineItems, { readReceiptEdits } from './ReceiptLineItems';
 import ReceiptSourceEvidence from './ReceiptSourceEvidence';
 
@@ -40,11 +41,11 @@ export default function ExpenseReviewQueue({ organizationId, accountId = '', can
     const available = new Set(next.map(item => item.matches?.[0]).filter(match => match?.status === 'suggested' && Number(match.score) >= 95).map(match => match.id));
     setSelectedIds(ids => ids.filter(id => available.has(id)));
   };
-  const refresh = async ({ preserve = false } = {}) => {
+  const refresh = async ({ preserve = false, reportError = true } = {}) => {
     if (!organizationId) return;
     if (!preserve) setLoading(true);
     try { const next = await loadExpenseReviewQueue(organizationId, status, costCenterId); writeViewCache(cacheKey, next); applyDocuments(next); }
-    catch (error) { setMessage(error.message || '확인 필요 영수증을 불러오지 못했습니다.'); }
+    catch { if (reportError) setMessage('확인 필요 영수증을 불러오지 못했습니다.'); }
     finally { setLoading(false); }
   };
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function ExpenseReviewQueue({ organizationId, accountId = '', can
   useEffect(() => { if (refreshToken > 0) refresh({ preserve: true }); }, [refreshToken]);
   useEffect(() => {
     if (!documents.some(item => ['uploaded','queued','processing'].includes(item.processing_status))) return undefined;
-    const timer = window.setInterval(() => refresh({ preserve: true }), 3000);
+    const timer = window.setInterval(() => refresh({ preserve: true, reportError: false }), 3000);
     return () => window.clearInterval(timer);
   }, [documents, cacheKey]);
   useEffect(() => { if (organizationId) loadCostCenters(organizationId).then(setCostCenters).catch(() => setCostCenters([])); }, [organizationId]);
@@ -132,10 +133,17 @@ export default function ExpenseReviewQueue({ organizationId, accountId = '', can
   };
 
   const retry = async document => {
-    setBusyId(document.id); setMessage('영수증을 다시 분석하고 있어요.');
-    try { await processReceiptDocument({ organizationId, documentId: document.id }); setMessage('재분석을 완료했어요. 결과를 확인해 주세요.'); await refresh({ preserve: true }); }
-    catch (error) { setMessage(error.message || '영수증 재분석을 완료하지 못했습니다.'); await refresh({ preserve: true }); }
-    finally { setBusyId(''); }
+    setBusyId(document.id);
+    setMessage({ state: 'pending', message: '영수증 분석 요청을 확인하고 있어요.' });
+    try {
+      const result = await processReceiptDocument({ organizationId, documentId: document.id });
+      setMessage(receiptRequestFeedback(result));
+    } catch (error) {
+      setMessage(receiptRequestFailure(error));
+    } finally {
+      await refresh({ preserve: true, reportError: false });
+      setBusyId('');
+    }
   };
 
   const requestChange = async document => {
@@ -155,16 +163,30 @@ export default function ExpenseReviewQueue({ organizationId, accountId = '', can
     finally { setBusyId(''); }
   };
 
+  const notice = typeof message === 'string' ? message : message.message;
+  const noticeClass = typeof message === 'string'
+    ? (/못|이미|오류/.test(message) ? 'connection-error' : 'expense-review-success')
+    : (message.state === 'started' ? 'expense-review-success' : 'connection-error');
+
   return <section className="card full-card expense-review-queue">
     <div className="card-title"><div><h2>확인 필요 영수증</h2><p>AX 결과와 카드 후보를 비교해 예외만 처리하세요. 확정하면 하나의 지출로 합쳐집니다.</p></div><span className="count">{documents.length}</span></div>
     <div className="receipt-review-filters"><label>처리 상태<select value={status} onChange={event => setStatus(event.target.value)}><option value="attention">확인 필요</option><option value="processing">분석 중</option><option value="submitter_review">기본정보 확인</option><option value="manager_review">관리자 검토</option><option value="change_requested">수정 요청</option><option value="approved">승인 완료</option><option value="failed">분석 실패</option></select></label><label>소속·부서<select value={costCenterId} onChange={event => setCostCenterId(event.target.value)}><option value="">전체 부서</option>{costCenters.map(center => <option key={center.id} value={center.id}>{center.name}</option>)}</select></label></div>
     {canReview && documents.some(item => Number(item.matches?.[0]?.score) >= 95) && <div className="expense-bulk-review"><label><input type="checkbox" checked={selectedIds.length > 0 && selectedIds.length === documents.filter(item => item.matches?.[0]?.status === 'suggested' && Number(item.matches?.[0]?.score) >= 95).length} onChange={event => setSelectedIds(event.target.checked ? documents.map(item => item.matches?.[0]).filter(match => match?.status === 'suggested' && Number(match.score) >= 95).map(match => match.id) : [])}/><span>95점 이상 최상위 후보 전체 선택</span></label><button className="submit" disabled={!selectedIds.length || Boolean(busyId)} onClick={bulkConfirm}>{busyId === 'bulk' ? '확정 중…' : `${selectedIds.length}건 일괄 확정`}</button></div>}
-    {message && <div className={/못|이미|오류/.test(message) ? 'connection-error' : 'expense-review-success'}><span>{message}</span><button onClick={() => setMessage('')}>닫기</button></div>}
+    {notice && <div className={noticeClass}><span role="status">{notice}</span><button onClick={() => setMessage('')}>닫기</button></div>}
     {loading ? <div className="empty-inline">영수증 검토함을 불러오는 중…</div> : documents.length ? documents.map(document => {
       const topMatch = document.matches?.[0]; const expense = topMatch?.expense || document.expense; const extracted = document.extracted_data || {}; const expanded = expandedId === document.id;
       const correcting = canReview && document.processing_status === 'ready' && document.review_status === 'submitter_review';
       if (['uploaded','queued','processing'].includes(document.processing_status)) return <article className="expense-review-item" key={document.id}><div className="expense-review-summary"><div><b>{document.title}</b><span>원본 저장 완료 · 문자와 기본 결제정보를 확인하고 있어요.</span></div><div className="expense-review-actions"><button className="outline" onClick={() => openOriginal(document)}>원본 보기</button><button className="outline" disabled={Boolean(busyId)} onClick={() => retry(document)}>{busyId === document.id ? '확인 중…' : '처리 상태 확인'}</button></div></div></article>;
-      if (document.processing_status === 'failed') return <article className="expense-review-item failed" key={document.id}><div className="expense-review-summary"><div><b>{document.title}</b><span>AX 분석 실패 · 원본은 안전하게 보관 중</span></div><div className="expense-review-actions"><button className="outline" onClick={() => openOriginal(document)}>원본 보기</button><button className="submit" disabled={Boolean(busyId)} onClick={() => retry(document)}>{busyId === document.id ? '재분석 중…' : '다시 분석'}</button></div></div><div className="receipt-processing-error"><b>실패 원인</b><span>{document.processing_error || '외부 분석 서비스 응답을 확인해 주세요.'}</span></div></article>;
+      if (document.processing_status === 'failed') {
+        const issue = receiptProcessingIssue(document.processing_error);
+        return <article className="expense-review-item failed" key={document.id} id={`expense-review-${document.id}`}>
+          <div className="expense-review-summary"><div><b>{document.title}</b><span>{issue?.title || 'AX 분석 실패'} · 원본은 안전하게 보관 중</span></div>
+            <div className="expense-review-actions"><button className="outline" onClick={() => openOriginal(document)}>원본 보기</button>{issue && !issue.canRetry
+              ? <button className="outline" disabled={Boolean(busyId)} onClick={() => refresh({ preserve: true })}>처리 상태 확인</button>
+              : <button className="submit" disabled={Boolean(busyId)} onClick={() => retry(document)}>{busyId === document.id ? '재분석 중…' : '다시 분석'}</button>}</div></div>
+          <div className="receipt-processing-error"><b>분석 상태</b><span>{issue?.message || '분석을 완료하지 못했습니다. 원본을 보거나 분석을 다시 요청해 주세요.'}</span></div>
+        </article>;
+      }
       return <article className="expense-review-item" id={`expense-review-${document.id}`} key={document.id}>
         <div className="expense-review-summary">{topMatch?.status === 'suggested' && Number(topMatch.score) >= 95 && <input className="expense-select" type="checkbox" aria-label={`${extracted.merchantName || document.title} 일괄 확정 선택`} checked={selectedIds.includes(topMatch.id)} onChange={event => setSelectedIds(ids => event.target.checked ? [...new Set([...ids, topMatch.id])] : ids.filter(id => id !== topMatch.id))}/>}<div><b>{extracted.merchantName || document.title}</b><span>{extracted.transactionDate || document.document_date || '날짜 확인 필요'} · {money(extracted.totalAmount)} · {document.review_status === 'change_requested' ? '수정 요청' : document.review_status === 'approved' ? '승인 완료' : '관리자 검토'}</span></div><div className="expense-review-actions"><button className="outline" onClick={() => openOriginal(document)}>원본 보기</button><button className="outline" onClick={() => toggleExpanded(document)}>{expanded ? '접기' : '검토하기'}</button></div></div>
         <div className="expense-match-summary"><span>카드 후보 <b>{document.matches?.length || 0}건</b></span>{topMatch ? <><span>{topMatch.transaction?.merchant_name || '사용처 미확인'} · {money(topMatch.transaction?.net_amount)}</span><em>{topMatch.score}점</em></> : <span>일치 후보 없음 · 직접 지출로 검토</span>}</div>
