@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import { canTransitionReceiptReview, receiptPriority, receiptValidation } from '../server/domain/receipt-validation.js';
 import { isReceiptRunStale, matchScore } from '../server/api/receipt-process.js';
 import { extractSpatialReceipt, normalizeOcrNumber } from '../server/domain/receipt-spatial-extraction.js';
+import { receiptPhotoGroups } from '../src/features/finance/receiptQuality.js';
+
+test('사진을 개별 영수증으로 접수하고 명시한 페이지만 한 영수증으로 묶는다', () => {
+  const photos = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+  assert.deepEqual(receiptPhotoGroups(photos).map(group => group.length), [1, 1, 1, 1]);
+  const grouped = receiptPhotoGroups([photos[0], { ...photos[1], joinPrevious: true }, photos[2], photos[3]]);
+  assert.deepEqual(grouped.map(group => group.map(photo => photo.id)), [[1, 2], [3], [4]]);
+});
 
 const visionAnnotation = entries => ({ pages: [{ blocks: [{ paragraphs: [{ words: entries.map(([text, x, y]) => ({ symbols: [...text].map(character => ({ text: character })), boundingBox: { vertices: [{ x: x - 20, y: y - 8 }, { x: x + 20, y: y - 8 }, { x: x + 20, y: y + 8 }, { x: x - 20, y: y + 8 }] } })) }] }] }] });
 

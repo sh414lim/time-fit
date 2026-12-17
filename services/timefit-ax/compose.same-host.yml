@@ -1,0 +1,46 @@
+name: timefit-ax-receipt
+services:
+  receipt:
+    image: ${TIMEFIT_AX_RECEIPT_IMAGE:?set the reviewed receipt image}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    cpu_period: 100000
+    cpu_quota: 100000
+    mem_limit: 512m
+    env_file:
+      - ${TIMEFIT_AX_RECEIPT_ENV_FILE:?set the private receipt settings file}
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      TIMEFIT_AX_IDEMPOTENCY_BACKEND: sqlite
+      TIMEFIT_AX_SQLITE_PATH: /var/lib/timefit-ax-receipt/requests.sqlite
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+    volumes:
+      - receipt-state:/var/lib/timefit-ax-receipt
+    networks:
+      receipt-ingress:
+        aliases: [timefit-ax-receipt]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/health').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 15s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  receipt-state:
+
+networks:
+  receipt-ingress:
+    name: ${TIMEFIT_AX_RECEIPT_NETWORK:-timefit-ax-receipt-ingress}

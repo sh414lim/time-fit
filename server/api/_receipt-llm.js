@@ -57,24 +57,29 @@ export const normalizeReceiptItemName = value => String(value || '').trim().toLo
   .replace(/\b(kg|g|ml|l|ea|개|봉|팩|박스|box)\b/gi, ' $1 ')
   .replace(/[^0-9a-z가-힣]+/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) || null;
 
-const cleanLineItems = value => (Array.isArray(value) ? value : []).slice(0, 100).map((item, index) => ({
-  lineNumber: index + 1,
-  rawText: cleanText(item?.rawText) || cleanText(item?.itemName) || '',
-  itemNameRaw: cleanText(item?.itemName),
-  itemNameNormalized: normalizeReceiptItemName(item?.itemName),
-  quantity: cleanNumber(item?.quantity),
-  unit: cleanText(item?.unit)?.slice(0, 30) || null,
-  unitPrice: cleanAmount(item?.unitPrice),
-  discountAmount: cleanAmount(item?.discountAmount) || 0,
-  lineAmount: cleanAmount(item?.lineAmount),
-  taxType: ['taxable','tax_free','unknown'].includes(item?.taxType) ? item.taxType : 'unknown',
-  confidence: cleanConfidence(item?.confidence),
-})).filter(item => item.itemNameRaw || item.lineAmount !== null);
+const cleanLineItems = (value, keepUnreadableRows) => (Array.isArray(value) ? value : []).slice(0, 200).map((item, index) => {
+  const itemNameRaw = typeof item?.itemName === 'string' ? item.itemName.trim() || null : null;
+  return {
+    lineNumber: index + 1,
+    rawText: cleanText(item?.rawText) || itemNameRaw || '',
+    itemNameRaw,
+    itemNameNormalized: normalizeReceiptItemName(itemNameRaw),
+    quantity: cleanNumber(item?.quantity),
+    unit: cleanText(item?.unit)?.slice(0, 30) || null,
+    unitPrice: cleanAmount(item?.unitPrice),
+    discountAmount: cleanAmount(item?.discountAmount) || 0,
+    supplyAmount: cleanAmount(item?.supplyAmount),
+    vatAmount: cleanAmount(item?.vatAmount),
+    lineAmount: cleanAmount(item?.lineAmount),
+    taxType: ['taxable','tax_free','unknown'].includes(item?.taxType) ? item.taxType : 'unknown',
+    confidence: cleanConfidence(item?.confidence),
+  };
+}).filter(item => keepUnreadableRows || item.itemNameRaw || [item.quantity, item.unitPrice, item.supplyAmount, item.vatAmount, item.lineAmount].some(value => value !== null));
 
-export function validateReceiptExtraction(value) {
+export function validateReceiptExtraction(value, { imageSource = false } = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('llm_receipt_json_invalid');
   const result = {
-    merchantName: cleanText(value.merchantName), transactionDate: cleanDate(value.transactionDate), transactionTime: cleanTime(value.transactionTime),
+    merchantName: cleanText(value.merchantName), recipientName: cleanText(value.recipientName), transactionDate: cleanDate(value.transactionDate), transactionTime: cleanTime(value.transactionTime),
     totalAmount: cleanAmount(value.totalAmount), supplyAmount: cleanAmount(value.supplyAmount), vatAmount: cleanAmount(value.vatAmount), taxFreeAmount: cleanAmount(value.taxFreeAmount),
     merchantBusinessNumber: cleanText(value.merchantBusinessNumber), approvalNumber: cleanText(value.approvalNumber),
     cardLast4: /^\d{4}$/.test(value.cardLast4 || '') ? value.cardLast4 : null,
@@ -87,9 +92,9 @@ export function validateReceiptExtraction(value) {
       totalAmount: cleanConfidence(value.fieldConfidence?.totalAmount ?? value.confidence),
       paymentMethod: cleanConfidence(value.fieldConfidence?.paymentMethod ?? value.confidence),
     },
-    lineItems: cleanLineItems(value.lineItems),
+    lineItems: cleanLineItems(value.lineItems, imageSource),
   };
-  if (result.supplyAmount !== null && result.vatAmount !== null && result.totalAmount !== null && result.supplyAmount + result.vatAmount + (result.taxFreeAmount || 0) !== result.totalAmount) {
+  if (!imageSource && result.supplyAmount !== null && result.vatAmount !== null && result.totalAmount !== null && result.supplyAmount + result.vatAmount + (result.taxFreeAmount || 0) !== result.totalAmount) {
     result.supplyAmount = null; result.vatAmount = null; result.confidence = Math.min(result.confidence, 0.6);
   }
   return result;

@@ -2,11 +2,23 @@ import { after } from 'next/server.js';
 import { createHash } from 'node:crypto';
 import { authorizeFinance, authorizeOrganizationMember, canAccessFinanceCostCenter, financeError, financeRest, financeServerConfigured, methodNotAllowed, serviceHeaders } from './_finance-server.js';
 import { extractReceiptWithLlm, mergeReceiptExtractions } from './_receipt-llm.js';
-import { extractReceiptWithTimefitAx, timefitAxConfigured } from './_timefit-ax.js';
+import { extractReceiptWithTimefitAx, isUnconfirmedReceiptOutcome, RECEIPT_OUTCOME_UNKNOWN as OUTCOME_UNKNOWN, RECEIPT_OUTCOME_UNKNOWN_MESSAGE as OUTCOME_UNKNOWN_MESSAGE, timefitAxConfigured } from './_timefit-ax.js';
 import { receiptValidation } from '../domain/receipt-validation.js';
+import { confirmReceiptFields, restoreReceiptConfirmation } from '../domain/receipt-confirmation.js';
+import { loadReceiptLines } from '../domain/receipt-latest.js';
 import { extractSpatialReceipt, normalizeOcrNumber } from '../domain/receipt-spatial-extraction.js';
 import { expenseAmountError } from '../domain/expense-amount-validation.js';
 import { findPriorMerchantClassification, inferExpenseCategory } from '../domain/expense-classification.js';
+
+const CONFIRMED_RECEIPT_PROVIDER = 'timefit_confirmed';
+const RETRY_DELAY = {
+  receipt_worker_busy: 15_000,
+  request_in_progress: 65_000,
+  receipt_transport_interrupted: 65_000,
+};
+
+const documentHasUnconfirmedOutcome = (document) =>
+  document?.processing_status === 'failed' && isUnconfirmedReceiptOutcome(document.processing_error);
 
 const extractAmount = text => {
   const dailySales = [...text.matchAll(/금일[ \t]*매출액[ \t]*[:：]?[ \t]*[₩￦]?[ \t]*([0-9][0-9,. \t]*)/gi)].map(match => normalizeOcrNumber(match[1])).filter(value => Number.isFinite(value) && value > 0);
@@ -72,6 +84,7 @@ export const matchScore = (receipt, transaction) => {
 
 export function receiptRetryBlocker(previousRuns = [], hasExpenseSource = false) {
   if (previousRuns.some(run => ['queued','processing'].includes(run.status))) return 'processing';
+  if (previousRuns.some(run => isUnconfirmedReceiptOutcome(run.error_code))) return 'outcome_unknown';
   if (previousRuns.length >= 5) return 'limit';
   if (hasExpenseSource) return 'already_processed';
   return null;
@@ -110,13 +123,13 @@ async function expenseForDocument(organizationId, documentId) {
 }
 
 async function saveExtraction({ organizationId, document, runId, rawText, extracted, validation, model }) {
-  const rows = await financeRest('timefit_user_receipt_extractions', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{
+  const rows = await financeRest('timefit_user_receipt_extractions?on_conflict=processing_run_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify([{
     organization_id: organizationId, document_id: document.id, processing_run_id: runId, raw_text: rawText.slice(0, 100000),
     normalized_header: extracted, field_confidence: extracted.fieldConfidence || {}, validation_result: validation,
-    provider: extracted.extractionProvider || 'rules', model: model || null, extractor_version: 'receipt-v2',
+    provider: extracted.extractionProvider || 'rules', model: model || null, extractor_version: extracted.promptVersion || 'receipt-v2',
   }]) });
   const extraction = rows[0];
-  if (extracted.lineItems?.length) await financeRest('timefit_user_receipt_line_items', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(extracted.lineItems.map(item => ({
+  if (extracted.lineItems?.length) await financeRest('timefit_user_receipt_line_items?on_conflict=extraction_id,line_number', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify(extracted.lineItems.map(item => ({
     organization_id: organizationId, document_id: document.id, extraction_id: extraction.id,
     line_number: item.lineNumber, raw_text: item.rawText || '', item_name_raw: item.itemNameRaw,
     item_name_normalized: item.itemNameNormalized, quantity: item.quantity, unit: item.unit,
@@ -167,20 +180,36 @@ async function syncDirectAllocation({ organizationId, document, expense }) {
 }
 
 export async function processReceiptRun({ organizationId, documentId, runId }) {
+  let claim;
   try {
-    await financeRest('rpc/timefit_user_claim_receipt_processing_run', { method: 'POST', body: JSON.stringify({ p_run_id: runId }) });
+    claim = await financeRest('rpc/timefit_user_claim_receipt_processing_run', { method: 'POST', body: JSON.stringify({ p_run_id: runId }) });
+  } catch (error) {
+    if (error.detail === 'receipt_run_not_claimable') return { duplicateRequest: true };
+    throw error;
+  }
+  const claimedRun = Array.isArray(claim) ? claim[0] : claim;
+  const attempts = Number(claimedRun?.attempt_count || 0);
+  let analysisReceived = false;
+  try {
     const documents = await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}&organization_id=eq.${encodeURIComponent(organizationId)}&select=*`);
     const document = documents[0]; if (!document) throw new Error('receipt_document_not_found');
-    const pages = await financeRest(`timefit_user_finance_document_pages?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=page_number.asc`);
-    const sourcePages = pages.length ? pages : [{ storage_path: document.storage_path, mime_type: document.mime_type }];
-    if (sourcePages.some(page => !String(page.mime_type || '').startsWith('image/'))) throw new Error('receipt_image_required');
-    if (!timefitAxConfigured()) throw new Error('timefit_ax_not_configured');
-    const axResult = await extractReceiptWithTimefitAx({
-      organizationId, documentId, runId, storagePaths: sourcePages.map(page => page.storage_path),
-    });
-    const text = axResult.rawText;
-    let extracted = { ...axResult.extracted, imageContentSha256: axResult.imageContentSha256, axRequestId: axResult.requestId };
-    const extractionModel = axResult.model;
+    let extracted = document.extracted_data || {};
+    let text = document.ocr_text || '';
+    if (claimedRun?.ocr_provider !== CONFIRMED_RECEIPT_PROVIDER) {
+      if (isUnconfirmedReceiptOutcome(claimedRun?.error_code) || documentHasUnconfirmedOutcome(document)) throw new Error(OUTCOME_UNKNOWN);
+      const pages = await financeRest(`timefit_user_finance_document_pages?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=page_number.asc`);
+      const sourcePages = pages.length ? pages : [{ storage_path: document.storage_path, mime_type: document.mime_type }];
+      if (sourcePages.some(page => !String(page.mime_type || '').startsWith('image/'))) throw new Error('receipt_image_required');
+      if (!timefitAxConfigured()) throw new Error('timefit_ax_not_configured');
+      const axResult = await extractReceiptWithTimefitAx({ organizationId, documentId, runId, storagePaths: sourcePages.map(page => page.storage_path) });
+      analysisReceived = true;
+      text = axResult.rawText;
+      extracted = restoreReceiptConfirmation({
+        ...axResult.extracted, imageContentSha256: axResult.imageContentSha256,
+        axRequestId: axResult.requestId, extractionModel: axResult.model,
+      }, extracted);
+    }
+    const extractionModel = extracted.extractionModel || null;
     const fallbackUsed = false;
     const processingWarning = null;
     const rules = await financeRest(`timefit_user_expense_classification_rules?organization_id=eq.${encodeURIComponent(organizationId)}&is_active=eq.true&select=id,match_type,match_value,category,default_reason,priority,is_active,hit_count&order=priority.desc&limit=200`);
@@ -216,8 +245,18 @@ export async function processReceiptRun({ organizationId, documentId, runId }) {
     await finishRun(runId, { status: 'succeeded', extraction_provider: extracted.extractionProvider, extraction_model: extractionModel, input_tokens: null, output_tokens: null, fallback_used: fallbackUsed, error_code: processingWarning });
     return { expenseId: expense.id, candidateCount: candidates.length };
   } catch (error) {
-    await finishRun(runId, { status: 'failed', error_code: String(error.message || 'receipt_processing_failed').slice(0,160) }).catch(() => {});
-    await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'failed', review_status: 'submitter_review', processing_error: String(error.message || 'receipt_processing_failed').slice(0,300), processed_at: new Date().toISOString() }) }).catch(() => {});
+    const code = String(error.message || 'receipt_processing_failed');
+    const documentPath = `timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}&organization_id=eq.${encodeURIComponent(organizationId)}`;
+    if (Object.hasOwn(RETRY_DELAY, code) && attempts < 5) {
+      await financeRest(documentPath, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'queued', processing_error: null }) });
+      await financeRest(`timefit_user_expense_processing_runs?id=eq.${encodeURIComponent(runId)}&status=eq.processing`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'queued', error_code: code, heartbeat_at: new Date().toISOString(), finished_at: null }) });
+      return { retryPending: true };
+    }
+    const outcomeUnknown = [OUTCOME_UNKNOWN, 'receipt_transport_interrupted', 'request_in_progress'].includes(code) ||
+      (analysisReceived && process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1');
+    await finishRun(runId, { status: 'failed', error_code: outcomeUnknown ? OUTCOME_UNKNOWN : code.slice(0,160) }).catch(() => {});
+    await financeRest(documentPath, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'failed', review_status: 'submitter_review', processing_error: outcomeUnknown ? OUTCOME_UNKNOWN_MESSAGE : code.slice(0,300), processed_at: new Date().toISOString() }) }).catch(() => {});
+    if (outcomeUnknown) return { outcomeUnknown: true };
     throw error;
   }
 }
@@ -236,36 +275,103 @@ export const isReceiptRunStale = (run, now = Date.now(), staleAfterMs = 10 * 60 
   return Number.isFinite(activity) && now - activity >= staleAfterMs;
 };
 
-export async function recoverStaleReceiptRuns(organizationId) {
-  const active = await financeRest(`timefit_user_expense_processing_runs?organization_id=eq.${encodeURIComponent(organizationId)}&status=in.(queued,processing)&select=id,document_id,status,attempt_count,created_at,started_at,claimed_at,heartbeat_at&order=created_at.asc&limit=100`);
-  const stale = active.filter(run => isReceiptRunStale(run));
-  for (const run of stale) {
-    if (Number(run.attempt_count || 0) >= 5) {
-      await finishRun(run.id, { status: 'failed', error_code: 'receipt_retry_limit' });
-      await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(run.document_id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'failed', review_status: 'submitter_review', processing_error: '자동 분석 재시도 횟수를 초과했습니다.', processed_at: new Date().toISOString() }) });
-      continue;
-    }
-    await financeRest(`timefit_user_expense_processing_runs?id=eq.${encodeURIComponent(run.id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'queued', error_code: 'stale_run_recovered', finished_at: null }) });
-    await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(run.document_id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'queued', processing_error: null }) });
-    scheduleBackground(() => processReceiptRun({ organizationId, documentId: run.document_id, runId: run.id }));
-  }
-  return { scanned: active.length, recovered: stale.filter(run => Number(run.attempt_count || 0) < 5).length, failed: stale.filter(run => Number(run.attempt_count || 0) >= 5).length };
+function isReceiptRetryDue(run) {
+  if (run.status !== 'queued' || !Object.hasOwn(RETRY_DELAY, run.error_code)) return true;
+  return isReceiptRunStale(run, Date.now(), RETRY_DELAY[run.error_code]);
 }
 
-async function enqueueRun({ organizationId, documentId, userId }) {
-  const active = await financeRest(`timefit_user_expense_processing_runs?document_id=eq.${encodeURIComponent(documentId)}&status=in.(queued,processing)&select=id,status,attempt_count,created_at,started_at,claimed_at,heartbeat_at&limit=1`);
-  if (active.length) {
-    if (isReceiptRunStale(active[0]) && Number(active[0].attempt_count || 0) < 5) {
-      await financeRest(`timefit_user_expense_processing_runs?id=eq.${encodeURIComponent(active[0].id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'queued', error_code: 'stale_run_recovered', finished_at: null }) });
-      return { run: { ...active[0], status: 'queued' }, duplicateRequest: false, recovered: true, shouldProcess: true };
+async function reopenStaleClaim(run) {
+  const where = `id=eq.${encodeURIComponent(run.id)}&status=eq.processing&attempt_count=eq.${Number(run.attempt_count || 0)}`;
+  const reopened = await financeRest(`timefit_user_expense_processing_runs?${where}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ status: 'queued', finished_at: null }) });
+  return reopened.length > 0;
+}
+
+export async function recoverStaleReceiptRuns(organizationId) {
+  const active = await financeRest(`timefit_user_expense_processing_runs?organization_id=eq.${encodeURIComponent(organizationId)}&status=in.(queued,processing)&select=id,document_id,status,attempt_count,created_at,started_at,claimed_at,heartbeat_at,error_code&order=created_at.asc&limit=100`);
+  const stale = active.filter(run => run.status === 'queued' && Object.hasOwn(RETRY_DELAY, run.error_code) ? isReceiptRetryDue(run) : isReceiptRunStale(run));
+  const waitForRecovery = process.env.VERCEL === '1' && process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1';
+  let recovered = 0;
+  let failed = 0;
+  for (const run of stale) {
+    if (waitForRecovery && recovered) break;
+    if (Number(run.attempt_count || 0) >= 5) {
+      const documentPath = `timefit_user_finance_documents?id=eq.${encodeURIComponent(run.document_id)}&organization_id=eq.${encodeURIComponent(organizationId)}`;
+      const [document] = await financeRest(`${documentPath}&select=processing_status,processing_error`);
+      const outcomeUnknown = isUnconfirmedReceiptOutcome(run.error_code) || documentHasUnconfirmedOutcome(document) ||
+        (process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1' && (run.status === 'processing' || ['receipt_transport_interrupted', 'request_in_progress'].includes(run.error_code)));
+      await finishRun(run.id, { status: 'failed', error_code: outcomeUnknown ? OUTCOME_UNKNOWN : 'receipt_retry_limit' });
+      await financeRest(documentPath, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'failed', review_status: 'submitter_review', processing_error: outcomeUnknown ? OUTCOME_UNKNOWN_MESSAGE : '자동 분석 재시도 횟수를 초과했습니다.', processed_at: new Date().toISOString() }) });
+      failed += 1;
+      continue;
     }
-    return { run: active[0], duplicateRequest: true, shouldProcess: active[0].status === 'queued' };
+    if (run.status === 'processing' && !await reopenStaleClaim(run)) continue;
+    const retry = () => processReceiptRun({ organizationId, documentId: run.document_id, runId: run.id });
+    if (waitForRecovery) {
+      await retry().catch(() => console.error('receipt_recovery_failed', { runId: run.id }));
+    } else {
+      scheduleBackground(retry);
+    }
+    recovered += 1;
   }
-  const recent = await financeRest(`timefit_user_expense_processing_runs?document_id=eq.${encodeURIComponent(documentId)}&select=id&order=created_at.desc&limit=5`);
-  if (recent.length >= 5) throw new Error('receipt_retry_limit');
-  const rows = await financeRest('timefit_user_expense_processing_runs', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ organization_id: organizationId, document_id: documentId, status: 'queued', ocr_provider: 'timefit_ax', ocr_model: null, extractor_version: 'receipt-v2', created_by: userId }]) });
+  return { scanned: active.length, recovered, failed };
+}
+
+function receiptRunId(organizationId, documentId, provider, previousId) {
+  const bytes = createHash('sha256').update(JSON.stringify([organizationId, documentId, provider, previousId])).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+async function enqueueRun({ organizationId, documentId, userId, existingResult = false, unconfirmedResult = false, ocrProvider = 'timefit_ax' }) {
+  const scopedRuns = `timefit_user_expense_processing_runs?organization_id=eq.${encodeURIComponent(organizationId)}&document_id=eq.${encodeURIComponent(documentId)}`;
+  const loadActive = () => financeRest(`${scopedRuns}&status=in.(queued,processing)&select=id,status,attempt_count,created_at,started_at,claimed_at,heartbeat_at,error_code&limit=1`);
+  const [runInProgress] = await loadActive();
+  if (runInProgress) {
+    if (unconfirmedResult || isUnconfirmedReceiptOutcome(runInProgress.error_code)) {
+      return { run: { ...runInProgress, status: 'failed', error_code: OUTCOME_UNKNOWN }, duplicateRequest: true, shouldProcess: false };
+    }
+    if (runInProgress.status === 'processing' && isReceiptRunStale(runInProgress) && Number(runInProgress.attempt_count || 0) < 5 && await reopenStaleClaim(runInProgress)) {
+      return { run: { ...runInProgress, status: 'queued' }, duplicateRequest: false, recovered: true, shouldProcess: true };
+    }
+    const run = runInProgress;
+    const retryDue = Object.hasOwn(RETRY_DELAY, run.error_code) ? isReceiptRetryDue(run) : isReceiptRunStale(run);
+    return { run, duplicateRequest: true, shouldProcess: run.status === 'queued' && Number(run.attempt_count || 0) < 5 && retryDue };
+  }
+  const recent = await financeRest(`${scopedRuns}&ocr_provider=eq.${ocrProvider}&select=id,status,error_code&order=created_at.desc,id.desc&limit=5`);
+  const uncertain = recent.find(run => isUnconfirmedReceiptOutcome(run.error_code));
+  if (uncertain || unconfirmedResult) {
+    const run = uncertain ?? { id: null, status: 'failed', error_code: OUTCOME_UNKNOWN };
+    return { run, duplicateRequest: true, shouldProcess: false };
+  }
+  if (ocrProvider !== CONFIRMED_RECEIPT_PROVIDER) {
+    const completed = recent.find(run => run.status === 'succeeded');
+    if (completed || existingResult) return { run: completed ?? { id: null, status: 'succeeded' }, duplicateRequest: true, shouldProcess: false };
+    if (recent.length >= 5) throw new Error('receipt_retry_limit');
+  }
+  // Requests racing from the same previous run must claim the same primary key.
+  const id = receiptRunId(organizationId, documentId, ocrProvider, recent[0]?.id ?? null);
+  let rows;
+  try {
+    rows = await financeRest('timefit_user_expense_processing_runs?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+      body: JSON.stringify([{ id, organization_id: organizationId, document_id: documentId, status: 'queued', ocr_provider: ocrProvider, ocr_model: null, extractor_version: 'receipt-v3', created_by: userId }]),
+    });
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    const [concurrent] = await loadActive();
+    if (!concurrent) throw error;
+    return { run: concurrent, duplicateRequest: true, shouldProcess: false };
+  }
+  if (!rows.length) {
+    const [concurrent] = await financeRest(`${scopedRuns}&id=eq.${id}&select=id,status,error_code`);
+    if (!concurrent) throw new Error('receipt_run_not_found');
+    return { run: concurrent, duplicateRequest: true, shouldProcess: false };
+  }
   const run = rows[0];
-  await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'queued', processing_error: null }) });
+  await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}&organization_id=eq.${encodeURIComponent(organizationId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ processing_status: 'queued', processing_error: null }) });
   return { run, duplicateRequest: false, shouldProcess: true };
 }
 
@@ -275,8 +381,8 @@ async function dispatchReceiptRun({ organizationId, documentId, queued }) {
   // `after()` does not reliably retain work scheduled from a Pages API catch-all
   // on Vercel. Await the bounded AX request there so a successful 202 never leaves
   // the run permanently queued. Local development keeps the non-blocking behavior.
-  if (process.env.VERCEL === '1') await task();
-  else scheduleBackground(task);
+  if (process.env.VERCEL === '1') return task();
+  scheduleBackground(task);
 }
 
 export default async function handler(req, res) {
@@ -295,11 +401,11 @@ export default async function handler(req, res) {
       const [pages, runs, extractions, source] = await Promise.all([
         financeRest(`timefit_user_finance_document_pages?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=page_number.asc`),
         financeRest(`timefit_user_expense_processing_runs?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=created_at.desc&limit=5`),
-        financeRest(`timefit_user_receipt_extractions?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=created_at.desc&limit=1`),
+        financeRest(`timefit_user_receipt_extractions?document_id=eq.${encodeURIComponent(documentId)}&select=*&order=created_at.desc,id.desc&limit=1`),
         financeRest(`timefit_user_expense_sources?organization_id=eq.${encodeURIComponent(organizationId)}&source_type=eq.receipt&source_id=eq.${encodeURIComponent(documentId)}&select=expense_id&limit=1`),
       ]);
       const extraction = extractions[0] || null;
-      const lineItems = extraction ? await financeRest(`timefit_user_receipt_line_items?extraction_id=eq.${encodeURIComponent(extraction.id)}&select=*&order=line_number.asc`) : [];
+      const lineItems = await loadReceiptLines(documentId, extraction, financeRest);
       const expenseId = source[0]?.expense_id || null;
       const matches = expenseId ? await financeRest(`timefit_user_expense_matches?expense_id=eq.${encodeURIComponent(expenseId)}&document_id=eq.${encodeURIComponent(documentId)}&select=*,transaction:timefit_user_card_transaction_groups(*,card:timefit_user_corporate_cards(issuer,nickname,last4))&order=score.desc`) : [];
       return res.status(200).json({ ok: true, document, pages, runs, extraction, lineItems, expenseId, matches });
@@ -308,24 +414,39 @@ export default async function handler(req, res) {
     if (req.method === 'PATCH') {
       const canCorrect = auth.ownDocument || auth.isOwner || auth.permissions?.some(permission => ['expense.receipt.review','expense.manage'].includes(permission));
       if (!canCorrect) return res.status(403).json({ ok: false, error: '제출자 또는 영수증 검토 권한이 있는 관리자만 인식 결과를 수정할 수 있습니다.' });
+      if (document.processing_status !== 'ready' || ['approved','rejected','withdrawn'].includes(document.review_status)) {
+        return res.status(409).json({ ok: false, error: '현재 영수증 상태를 새로 확인해 주세요.' });
+      }
       const current = document.extracted_data || {}; const input = req.body?.patch || {};
-      const totalAmount = Number(input.totalAmount ?? current.totalAmount);
-      const transactionDate = String(input.transactionDate ?? current.transactionDate ?? '');
-      if (!/^20\d{2}-\d{2}-\d{2}$/.test(transactionDate) || !Number.isFinite(totalAmount) || totalAmount <= 0) return res.status(400).json({ ok: false, error: '거래일과 총금액을 확인해 주세요.' });
+      const seen = input.revision;
+      if (seen && ((seen.confirmedAt ?? null) !== (document.submitter_confirmed_at ?? null) || (seen.processedAt ?? null) !== (document.processed_at ?? null))) {
+        return res.status(409).json({ ok: false, error: '영수증 내용이 변경됐어요. 결과를 다시 열어 주세요.' });
+      }
+      const next = confirmReceiptFields(current, input);
+      const { totalAmount, transactionDate } = next;
+      if (!/^20\d{2}-\d{2}-\d{2}$/.test(transactionDate || '') || !Number.isFinite(totalAmount) || totalAmount <= 0) return res.status(400).json({ ok: false, error: '거래일과 총금액을 확인해 주세요.' });
       if (expenseAmountError(totalAmount)) return res.status(400).json({ ok: false, code: 'expense_amount_outlier', error: expenseAmountError(totalAmount) });
-      const next = { ...current, merchantName: String(input.merchantName ?? current.merchantName ?? '').trim() || null, transactionDate, totalAmount };
-      await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ extracted_data: next, cost_center_id: input.costCenterId || document.cost_center_id, payment_method: input.paymentMethod || document.payment_method, review_status: 'resubmitted', submitter_confirmed_at: new Date().toISOString(), change_requested_at: null, change_request_reason: null }) });
-      const expenseId = await expenseForDocument(organizationId, documentId);
-      if (expenseId) await financeRest(`timefit_user_expenses?id=eq.${encodeURIComponent(expenseId)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ transaction_date: transactionDate, total_amount: totalAmount, merchant_name: next.merchantName, status: 'review_required', updated_at: new Date().toISOString() }) });
+      const confirmedAt = new Date().toISOString();
+      const revision = document.submitter_confirmed_at ? `eq.${encodeURIComponent(document.submitter_confirmed_at)}` : 'is.null';
+      const processed = document.processed_at ? `eq.${encodeURIComponent(document.processed_at)}` : 'is.null';
+      const updated = await financeRest(`timefit_user_finance_documents?id=eq.${encodeURIComponent(documentId)}&processing_status=eq.ready&review_status=eq.${encodeURIComponent(document.review_status)}&submitter_confirmed_at=${revision}&processed_at=${processed}`, {
+        method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ extracted_data: next, cost_center_id: input.costCenterId || document.cost_center_id, payment_method: input.paymentMethod || document.payment_method, review_status: 'resubmitted', submitter_confirmed_at: confirmedAt, change_requested_at: null, change_request_reason: null }),
+      });
+      if (!updated.length) return res.status(409).json({ ok: false, error: '영수증 내용이 변경됐어요. 결과를 다시 열어 주세요.' });
       await financeRest('timefit_user_expense_audit_logs', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ organization_id: organizationId, entity_type: 'finance_document', entity_id: documentId, action: 'submitter_confirmed', before_value: current, after_value: next, actor_id: auth.user.id, source: 'user' }]) });
-      const queued = await enqueueRun({ organizationId, documentId, userId: auth.user.id });
+      const queued = await enqueueRun({ organizationId, documentId, userId: auth.user.id, ocrProvider: CONFIRMED_RECEIPT_PROVIDER });
       await dispatchReceiptRun({ organizationId, documentId, queued });
       return res.status(202).json({ ok: true, documentId, runId: queued.run.id, duplicateRequest: queued.duplicateRequest });
     }
 
-    const queued = await enqueueRun({ organizationId, documentId, userId: auth.user.id });
-    await dispatchReceiptRun({ organizationId, documentId, queued });
-    return res.status(202).json({ ok: true, documentId, runId: queued.run.id, status: queued.run.status, duplicateRequest: queued.duplicateRequest });
+    const queued = await enqueueRun({
+      organizationId, documentId, userId: auth.user.id,
+      existingResult: document.processing_status === 'ready' || ['approved','rejected','withdrawn'].includes(document.review_status),
+      unconfirmedResult: documentHasUnconfirmedOutcome(document),
+    });
+    const result = await dispatchReceiptRun({ organizationId, documentId, queued });
+    const outcomeUnknown = result?.outcomeUnknown || isUnconfirmedReceiptOutcome(queued.run.error_code);
+    return res.status(202).json({ ok: true, documentId, runId: queued.run.id, status: outcomeUnknown ? 'failed' : queued.run.status, duplicateRequest: queued.duplicateRequest, outcomeUnknown });
   } catch (error) {
     if (error.message === 'receipt_retry_limit') return res.status(409).json({ ok: false, error: '자동 재분석 횟수를 초과했습니다. 관리자에게 확인을 요청해 주세요.' });
     return financeError(res, error, '영수증 처리를 요청하지 못했습니다.');

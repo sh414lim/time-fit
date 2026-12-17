@@ -40,7 +40,7 @@ export default async function handler(req, res) {
           : requestedStatus === 'processing' ? 'processing_status=in.(uploaded,queued,processing)'
           : `review_status=eq.${encodeURIComponent(allowedReviews.includes(requestedStatus) ? requestedStatus : 'manager_review')}`;
       const costCenterFilter = req.query?.costCenterId ? `&cost_center_id=eq.${encodeURIComponent(req.query.costCenterId)}` : '';
-      const allDocuments = await financeRest(`timefit_user_finance_documents?organization_id=eq.${encodeURIComponent(organizationId)}&document_type=eq.receipt&${statusFilter}${costCenterFilter}&select=id,title,file_name,storage_path,mime_type,document_date,processing_status,review_status,cost_center_id,payment_method,change_request_reason,extracted_data,processing_error,processed_at,created_at&order=created_at.desc&limit=100`);
+      const allDocuments = await financeRest(`timefit_user_finance_documents?organization_id=eq.${encodeURIComponent(organizationId)}&document_type=eq.receipt&${statusFilter}${costCenterFilter}&select=id,title,file_name,storage_path,mime_type,document_date,processing_status,review_status,cost_center_id,payment_method,change_request_reason,extracted_data,processing_error,processed_at,submitter_confirmed_at,created_at&order=created_at.desc&limit=100`);
       const documents = [];
       for (const document of allDocuments) if (await canAccessFinanceCostCenter(auth, organizationId, document.cost_center_id)) documents.push(document);
       const documentIds = documents.map(item => item.id);

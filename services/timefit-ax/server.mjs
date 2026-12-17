@@ -5,14 +5,20 @@ import https from 'node:https';
 import net from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { analyzeWithLlm, analyzeWithCodex } from './receipt-llm.mjs';
+import { prepareReceiptFrames } from './receipt-images.mjs';
+import { createSqliteIdempotencyStore } from './sqlite-idempotency.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_RECEIPT_BYTES = 32 * 1024 * 1024;
 const MAX_IMAGES = 20;
+const REQUEST_DEADLINE_MS = 50_000;
 const MAX_CACHE_ENTRIES = 500;
 const IDEMPOTENCY_COLLECTION = 'timefit_ax_idempotency';
 const IDEMPOTENCY_LEASE_MS = 2 * 60 * 1000;
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const RECEIPT_SESSIONS_PATH = '/api/timefit/v1/receipt-sessions';
+const RECEIPT_LOOKUP_PREFIX = RECEIPT_SESSIONS_PATH + '/';
 const REQUEST_ID = /^[A-Za-z0-9:_-]{8,200}$/;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/tiff', 'application/pdf']);
 
@@ -80,9 +86,10 @@ async function publicAddresses(hostname) {
   return addresses;
 }
 
-export async function downloadImage(value) {
+export async function downloadImage(value, { signal } = {}) {
   const url = new URL(value);
   const addresses = await publicAddresses(url.hostname);
+  signal?.throwIfAborted();
   const allowed = new Set(addresses.map(item => item.address));
   return new Promise((resolve, reject) => {
     const agent = new https.Agent({
@@ -95,7 +102,7 @@ export async function downloadImage(value) {
         }, callback);
       },
     });
-    const request = https.request(url, { method: 'GET', agent, timeout: 12_000, headers: { Accept: 'image/*,application/pdf;q=0.5', 'User-Agent': 'Timefit-AX/1.0' } }, response => {
+    const request = https.request(url, { method: 'GET', agent, signal, timeout: 12_000, headers: { Accept: 'image/*,application/pdf;q=0.5', 'User-Agent': 'Timefit-AX/1.0' } }, response => {
       const status = Number(response.statusCode || 0);
       if (status >= 300 && status < 400) { response.resume(); return reject(Object.assign(new Error('image_redirect_rejected'), { status: 400 })); }
       if (status !== 200) { response.resume(); return reject(Object.assign(new Error(`image_download_${status}`), { status: 422 })); }
@@ -227,16 +234,39 @@ export function parseReceiptText(rawText) {
   };
 }
 
-export async function analyzeReceiptImages(imageUrls) {
+async function downloadReceiptImages(imageUrls, { signal, maxBytes = Infinity } = {}) {
   const images = [];
-  for (const value of imageUrls) images.push(await downloadImage(value));
+  let size = 0;
+  for (const value of imageUrls) {
+    const image = await downloadImage(value, { signal });
+    size += image.content.length;
+    if (size > maxBytes) throw Object.assign(new Error('receipt_images_too_large'), { status: 413 });
+    images.push(image);
+  }
+  return images;
+}
+
+async function analyzePreparedReceiptImages(images, { signal } = {}) {
   const backend = process.env.TIMEFIT_AX_LLM_BACKEND || 'openai';
   if (!['openai','codex'].includes(backend)) throw new Error('receipt_llm_backend_invalid');
-  const result = await (backend === 'codex' ? analyzeWithCodex(images) : analyzeWithLlm(images));
-  return {
-    ...result,
-    imageContentSha256: createHash('sha256').update(Buffer.concat(images.map(item => item.content))).digest('hex'),
-  };
+  return backend === 'codex' ? analyzeWithCodex(images, { signal }) : analyzeWithLlm(images, { signal });
+}
+
+function originalImageDigest(images) {
+  const digest = createHash('sha256');
+  for (const image of images) digest.update(image.content);
+  return digest.digest('hex');
+}
+
+export async function analyzeReceiptImages(imageUrls) {
+  const images = await downloadReceiptImages(imageUrls, { maxBytes: MAX_RECEIPT_BYTES });
+  const prepared = await prepareReceiptFrames(images);
+  return { ...await analyzePreparedReceiptImages(prepared.frames), imageContentSha256: originalImageDigest(images), receiptPages: prepared.pages };
+}
+
+function contentFingerprint(input, images) {
+  const pages = images.map(({ content, contentType }) => [contentType, createHash('sha256').update(content).digest('hex')]);
+  return createHash('sha256').update(JSON.stringify([input.organizationId, input.documentId, pages])).digest('hex');
 }
 
 export function createMemoryIdempotencyStore() {
@@ -247,6 +277,11 @@ export function createMemoryIdempotencyStore() {
     if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
   };
   return {
+    async lookup(requestId) {
+      const known = cache.get(requestId);
+      if (known) return { state: 'cached', payload: known.payload };
+      return { state: pending.has(requestId) ? 'pending' : 'missing' };
+    },
     async claim({ requestId, fingerprint }) {
       const known = cache.get(requestId);
       if (known?.fingerprint !== undefined && known.fingerprint !== fingerprint) return { state: 'conflict' };
@@ -294,6 +329,10 @@ export function createFirestoreIdempotencyStore({
   };
   const unavailable = code => Object.assign(new Error(code), { status: 503 });
   const documentUrl = requestId => `${documentsUrl}/${createHash('sha256').update(requestId).digest('hex')}`;
+  const cachedResult = fields => {
+    try { return { state: 'cached', payload: JSON.parse(firestoreValue(fields, 'payloadJson') || '') }; }
+    catch { throw unavailable('idempotency_store_payload_invalid'); }
+  };
   const pendingDocument = ({ requestId, fingerprint, owner }) => ({
     fields: {
       requestId: { stringValue: requestId }, fingerprint: { stringValue: fingerprint }, owner: { stringValue: owner }, state: { stringValue: 'PENDING' },
@@ -314,10 +353,7 @@ export function createFirestoreIdempotencyStore({
     const fields = existing.body.fields || {};
     if (firestoreValue(fields, 'fingerprint') !== fingerprint) return { state: 'conflict' };
     const state = firestoreValue(fields, 'state');
-    if (state === 'SUCCEEDED') {
-      try { return { state: 'cached', payload: JSON.parse(firestoreValue(fields, 'payloadJson') || '') }; }
-      catch { throw unavailable('idempotency_store_payload_invalid'); }
-    }
+    if (state === 'SUCCEEDED') return cachedResult(fields);
     const leaseExpiresAt = Date.parse(firestoreValue(fields, 'leaseExpiresAt') || '');
     if (state === 'PENDING' && Number.isFinite(leaseExpiresAt) && leaseExpiresAt > now()) return { state: 'pending' };
     if (!retry || !existing.body.updateTime) throw unavailable('idempotency_store_stale_claim');
@@ -329,6 +365,16 @@ export function createFirestoreIdempotencyStore({
 
   return {
     claim,
+    async lookup(requestId) {
+      const existing = await call(documentUrl(requestId));
+      if (existing.response.status === 404) return { state: 'missing' };
+      if (!existing.response.ok) throw unavailable(`idempotency_store_read_${existing.response.status}`);
+      const fields = existing.body.fields || {};
+      const state = firestoreValue(fields, 'state');
+      if (state === 'SUCCEEDED') return cachedResult(fields);
+      const leaseExpiresAt = Date.parse(firestoreValue(fields, 'leaseExpiresAt') || '');
+      return { state: state === 'PENDING' && leaseExpiresAt > now() ? 'pending' : 'unknown' };
+    },
     async complete({ requestId, owner, updateTime, payload }) {
       const query = new URLSearchParams();
       for (const field of ['state', 'payloadJson', 'expireAt']) query.append('updateMask.fieldPaths', field);
@@ -353,46 +399,128 @@ export function createFirestoreIdempotencyStore({
 }
 
 function defaultIdempotencyStore() {
-  return process.env.TIMEFIT_AX_IDEMPOTENCY_BACKEND === 'firestore' ? createFirestoreIdempotencyStore() : createMemoryIdempotencyStore();
+  switch (process.env.TIMEFIT_AX_IDEMPOTENCY_BACKEND || 'memory') {
+    case 'firestore': return createFirestoreIdempotencyStore();
+    case 'sqlite': return createSqliteIdempotencyStore(process.env.TIMEFIT_AX_SQLITE_PATH);
+    case 'memory': return createMemoryIdempotencyStore();
+    default: throw new Error('timefit_ax_idempotency_backend_invalid');
+  }
 }
 
-export function createTimefitAxServer({ transportKey = process.env.TIMEFIT_AX_TRANSPORT_KEY, analyzeImages = analyzeReceiptImages, idempotencyStore = defaultIdempotencyStore() } = {}) {
+async function lookupReceipt(res, idempotencyStore, id) {
+  let requestId;
+  try { requestId = decodeURIComponent(id); }
+  catch { return json(res, 400, { state: 'FAILED', errorCode: 'invalid_request_id' }); }
+  if (!REQUEST_ID.test(requestId)) return json(res, 400, { state: 'FAILED', errorCode: 'invalid_request_id' });
+  try {
+    const result = await idempotencyStore.lookup(requestId);
+    switch (result.state) {
+      case 'cached': return json(res, 200, result.payload);
+      case 'missing': return json(res, 404, { state: 'FAILED', errorCode: 'not_found' });
+      case 'pending': return json(res, 409, { state: 'FAILED', errorCode: 'request_in_progress' });
+      case 'unknown': return json(res, 503, { state: 'FAILED', errorCode: 'receipt_outcome_unknown' });
+    }
+  } catch {
+    console.error('timefit_ax_lookup_failed');
+  }
+  return json(res, 503, { state: 'FAILED', errorCode: 'receipt_lookup_unavailable' });
+}
+
+export function createTimefitAxServer({
+  transportKey = process.env.TIMEFIT_AX_TRANSPORT_KEY,
+  imageOrigin = process.env.TIMEFIT_AX_IMAGE_ORIGIN,
+  analyzeImages = analyzeReceiptImages,
+  prepareImages = downloadReceiptImages,
+  prepareFrames = prepareReceiptFrames,
+  analyzePrepared = analyzePreparedReceiptImages,
+  idempotencyStore = defaultIdempotencyStore(),
+} = {}) {
   if (!transportKey || transportKey.length < 32) throw new Error('TIMEFIT_AX_TRANSPORT_KEY must contain at least 32 characters');
-  return http.createServer(async (req, res) => {
+  if (imageOrigin && (!imageOrigin.startsWith('https://') || new URL(imageOrigin).origin !== imageOrigin)) throw new Error('timefit_ax_image_origin_invalid');
+  const durable = typeof idempotencyStore.beginDispatch === 'function';
+  let busy = false;
+  let closeWhenIdle = false;
+  const server = http.createServer(durable ? { requestTimeout: 10_000, connectionsCheckingInterval: 1000 } : {}, async (req, res) => {
     if (req.method === 'GET' && (req.url === '/health' || req.url === '/healthz')) return json(res, 200, { ok: true, service: 'timefit-ax', provider: (process.env.TIMEFIT_AX_LLM_BACKEND || 'openai') === 'codex' ? 'codex_image' : 'openai_image' });
-    if (req.method !== 'POST' || req.url !== '/api/timefit/v1/receipt-sessions') return json(res, 404, { state: 'FAILED', errorCode: 'not_found' });
+    const isLookup = req.method === 'GET' && req.url.startsWith(RECEIPT_LOOKUP_PREFIX);
+    const isAnalysis = req.method === 'POST' && req.url === RECEIPT_SESSIONS_PATH;
+    if (!isLookup && !isAnalysis) return json(res, 404, { state: 'FAILED', errorCode: 'not_found' });
     if (!safeEqual(req.headers['x-timefit-ax-key'], transportKey)) return json(res, 401, { state: 'FAILED', errorCode: 'unauthorized' });
+    if (isLookup) return lookupReceipt(res, idempotencyStore, req.url.slice(RECEIPT_LOOKUP_PREFIX.length));
+    if (durable && busy) return json(res, 503, { state: 'FAILED', errorCode: 'receipt_worker_busy' });
+    if (durable) busy = true;
+    const signal = durable ? AbortSignal.timeout(REQUEST_DEADLINE_MS) : undefined;
     let claim;
     let input;
     let fingerprint;
+    let dispatched = false;
     try {
       input = validateReceiptRequest(await readBody(req));
-      fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+      if (imageOrigin && input.imageUrls.some(value => {
+        const url = new URL(value);
+        return url.origin !== imageOrigin || !url.pathname.startsWith('/storage/v1/object/sign/timefit-finance-documents/');
+      })) throw Object.assign(new Error('image_origin_not_allowed'), { status: 400 });
+      const images = durable ? await prepareImages(input.imageUrls, { signal, maxBytes: MAX_RECEIPT_BYTES }) : null;
+      if (images?.some(image => !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(image.contentType))) {
+        throw Object.assign(new Error('receipt_llm_image_type_unsupported'), { status: 415 });
+      }
+      fingerprint = durable ? contentFingerprint(input, images) : createHash('sha256').update(JSON.stringify(input)).digest('hex');
       claim = await idempotencyStore.claim({ requestId: input.requestId, fingerprint });
       if (claim.state === 'conflict') return json(res, 409, { state: 'FAILED', errorCode: 'request_id_conflict' });
       if (claim.state === 'cached') return json(res, 200, claim.payload);
       if (claim.state === 'pending') return json(res, 409, { state: 'FAILED', errorCode: 'request_in_progress' });
+      if (claim.state === 'unknown') return json(res, 503, { state: 'FAILED', errorCode: 'receipt_outcome_unknown' });
       if (claim.state !== 'claimed') throw Object.assign(new Error('idempotency_store_invalid'), { status: 503 });
-      const result = await analyzeImages(input.imageUrls);
-      const payload = { requestId: input.requestId, state: 'SUCCEEDED', extraction: result.extraction, imageContentSha256: result.imageContentSha256, provider: result.provider, model: result.model };
+      const prepared = durable ? await prepareFrames(images, { signal }) : null;
+      if (durable) {
+        signal.throwIfAborted();
+        await idempotencyStore.beginDispatch({ requestId: input.requestId, owner: claim.owner });
+        dispatched = true;
+        console.info('timefit_ax_dispatched', { requestId: input.requestId });
+      }
+      const result = prepared ? await analyzePrepared(prepared.frames, { signal }) : await analyzeImages(input.imageUrls);
+      const payload = {
+        requestId: input.requestId, state: 'SUCCEEDED', extraction: result.extraction,
+        imageContentSha256: durable ? originalImageDigest(images) : result.imageContentSha256,
+        receiptPages: prepared?.pages || result.receiptPages, promptVersion: result.promptVersion,
+        provider: result.provider, model: result.model,
+      };
       await idempotencyStore.complete({ requestId: input.requestId, fingerprint, owner: claim.owner, updateTime: claim.updateTime, payload });
-      console.info('timefit_ax_succeeded', { requestId: input.requestId, organizationId: input.organizationId, documentId: input.documentId, imageCount: input.imageUrls.length });
+      console.info('timefit_ax_succeeded', { requestId: input.requestId });
       return json(res, 200, payload);
     } catch (error) {
       if (claim?.state === 'claimed' && input?.requestId) {
-        await idempotencyStore.release({ requestId: input.requestId, fingerprint, owner: claim.owner, updateTime: claim.updateTime }).catch(releaseError => {
-          console.error('timefit_ax_idempotency_release_failed', { code: String(releaseError.message || 'release_failed').slice(0, 160) });
-        });
+        try { await idempotencyStore.release({ requestId: input.requestId, fingerprint, owner: claim.owner, updateTime: claim.updateTime }); }
+        catch { console.error('timefit_ax_idempotency_release_failed', { requestId: input.requestId }); }
       }
-      const status = Number(error.status || 500);
-      const code = String(error.message || 'analysis_failed').slice(0, 160);
+      const status = dispatched ? 503 : Number(error.status || 500);
+      const message = String(error.message || 'analysis_failed');
+      const code = dispatched ? 'receipt_outcome_unknown' : /^[a-z0-9_]{1,120}$/.test(message) ? message : 'analysis_failed';
       console.error('timefit_ax_failed', { status, code });
       return json(res, status >= 400 && status <= 599 ? status : 500, { state: 'FAILED', errorCode: code, error: status >= 500 ? '영수증 분석을 완료하지 못했습니다.' : code });
+    } finally {
+      if (durable) {
+        busy = false;
+        if (closeWhenIdle) idempotencyStore.close();
+      }
     }
   });
+  if (idempotencyStore.close) {
+    server.once('close', () => {
+      if (busy) closeWhenIdle = true;
+      else idempotencyStore.close();
+    });
+  }
+  return server;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 8080);
-  createTimefitAxServer().listen(port, '0.0.0.0', () => console.info('timefit_ax_listening', { port }));
+  if (process.env.TIMEFIT_AX_IDEMPOTENCY_BACKEND === 'sqlite') {
+    process.umask(0o077);
+    if (!process.env.TIMEFIT_AX_IMAGE_ORIGIN) throw new Error('timefit_ax_image_origin_required');
+    if ((process.env.TIMEFIT_AX_LLM_BACKEND || 'openai') === 'openai' && (!process.env.LLM_API_KEY || !process.env.LLM_MODEL)) throw new Error('receipt_llm_not_configured');
+  }
+  const server = createTimefitAxServer().listen(port, '0.0.0.0', () => console.info('timefit_ax_listening', { port }));
+  process.once('SIGTERM', () => { server.close(); });
 }
