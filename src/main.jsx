@@ -19,6 +19,7 @@ import { receiptRequestFailure, receiptRequestFeedback } from './lib/receipt-pro
 import { groupStaffByPayType, groupStaffByPayTypeAndWorkArea } from './lib/staffGrouping';
 import { EMPLOYEE_ATTENDANCE_ACTIONS, attendanceActionForEmployee, attendanceActionLabel } from './lib/employeeAttendanceState';
 import { hasCurrentManagementPermission, managementActionErrorMessage, MANAGEMENT_ACCESS_CHANGED_MESSAGE } from './lib/managementAccess';
+import { mayOpenAxSchedule, parseAxScheduleLink } from './lib/axScheduleLink';
 import CardConnectionWizard from './features/finance/CardConnectionWizard';
 import ExpenseReviewQueue from './features/finance/ExpenseReviewQueue';
 import FinanceReportDashboard from './features/finance/FinanceReportDashboard';
@@ -68,8 +69,17 @@ function useCurrentKoreanDateKey() {
 }
 const dateFromKey = key => new Date(`${key}T12:00:00`);
 const formatDateKey = date => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(date);
-const formatKoreanDate = key => new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'short', timeZone: 'Asia/Seoul' }).format(dateFromKey(key));
-const weekDaysFor = key => { const anchor = dateFromKey(key); const sunday = new Date(anchor); sunday.setDate(anchor.getDate() - anchor.getDay()); return Array.from({ length: 7 }, (_, index) => { const date = new Date(sunday); date.setDate(sunday.getDate() + index); const id = formatDateKey(date); return { id, weekday: KOREAN_WEEKDAYS[index], day: String(date.getDate()), label: formatKoreanDate(id) }; }); };
+const formatKoreanDate = key => new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'short', timeZone: 'Asia/Seoul' }).format(new Date(`${key}T00:00:00Z`));
+const weekDaysFor = key => {
+  const sunday = new Date(`${key}T00:00:00Z`);
+  sunday.setUTCDate(sunday.getUTCDate() - sunday.getUTCDay());
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(sunday);
+    date.setUTCDate(sunday.getUTCDate() + index);
+    const id = date.toISOString().slice(0, 10);
+    return { id, weekday: KOREAN_WEEKDAYS[index], day: String(date.getUTCDate()), label: formatKoreanDate(id) };
+  });
+};
 const monthDaysFor = monthKey => { const [year, month] = monthKey.split('-').map(Number); const first = new Date(year, month - 1, 1, 12); const start = new Date(first); start.setDate(first.getDate() - first.getDay()); return Array.from({ length: 42 }, (_, index) => { const date = new Date(start); date.setDate(start.getDate() + index); return { id: formatDateKey(date), date, inMonth: date.getMonth() === month - 1, day: date.getDate(), weekday: KOREAN_WEEKDAYS[date.getDay()] }; }); };
 const monthLabelFor = monthKey => new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', timeZone: 'Asia/Seoul' }).format(dateFromKey(`${monthKey}-01`));
 const today = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short', timeZone: 'Asia/Seoul' }).format(dateFromKey(todayKey));
@@ -3598,7 +3608,9 @@ function Schedule({
   onReview,
   canManage = false,
   initialDate,
+  axWorkplaceName,
 }) {
+  const fromAx = Boolean(axWorkplaceName);
   const days = weekDaysFor(initialDate || todayKey);
   const [monthKey, setMonthKey] = useState(
     (initialDate || todayKey).slice(0, 7),
@@ -3607,7 +3619,6 @@ function Schedule({
   const [selectedDate, setSelectedDate] = useState(initialDate || todayKey);
   const [viewMode, setViewMode] = useState("day");
   const selectedIndex = days.findIndex((day) => day.id === selectedDate);
-  const selectedDay = days[selectedIndex] || days[0];
   const shifts = scheduleByDate[selectedDate] || [];
   const [rangeFrom, setRangeFrom] = useState(`${todayKey.slice(0, 7)}-01`);
   const [rangeTo, setRangeTo] = useState(todayKey);
@@ -3620,9 +3631,10 @@ function Schedule({
     const next = new Date(year, month - 1 + offset, 1, 12);
     setMonthKey(formatDateKey(next).slice(0, 7));
   };
-  const workCount = shifts.filter(
+  const plannedShifts = shifts.filter(
     ([, time]) => time !== "휴무" && time !== "연차",
-  ).length;
+  );
+  const workCount = plannedShifts.length;
   const offCount = shifts.filter(([, time]) => time === "휴무").length;
   const leaveCount = shifts.filter(([, time]) => time === "연차").length;
   const categoryCounts = categoryCountsForSchedules(shifts, employees);
@@ -3813,8 +3825,8 @@ function Schedule({
     <>
       <div className="page-title">
         <div>
-          <p>{monthLabel} · 실제 등록 데이터</p>
-          <h1>스케줄</h1>
+          <p>{fromAx ? "공개·승인 일정" : `${monthLabel} · 실제 등록 데이터`}</p>
+          <h1>{fromAx ? `${axWorkplaceName} 근무표` : "스케줄"}</h1>
         </div>
         {canManage && (
           <button className="cta" onClick={() => setModal("schedule")}>
@@ -3822,36 +3834,38 @@ function Schedule({
           </button>
         )}
       </div>
-      <section className="card schedule-range-tools">
-        <div>
-          <b>기간별 스케줄 확인·배포</b>
-          <p>기간을 선택해 직원 공유용 CSV로 내려받을 수 있어요.</p>
-        </div>
-        <label>
-          시작일
-          <input
-            type="date"
-            value={rangeFrom}
-            onChange={(e) => setRangeFrom(e.target.value)}
-          />
-        </label>
-        <label>
-          종료일
-          <input
-            type="date"
-            min={rangeFrom}
-            value={rangeTo}
-            onChange={(e) => setRangeTo(e.target.value)}
-          />
-        </label>
-        <button
-          className="outline"
-          disabled={!rangeRows.length || rangeFrom > rangeTo}
-          onClick={download}
-        >
-          CSV 다운로드 ({rangeRows.length}건)
-        </button>
-      </section>
+      {!fromAx && (
+        <section className="card schedule-range-tools">
+          <div>
+            <b>기간별 스케줄 확인·배포</b>
+            <p>기간을 선택해 직원 공유용 CSV로 내려받을 수 있어요.</p>
+          </div>
+          <label>
+            시작일
+            <input
+              type="date"
+              value={rangeFrom}
+              onChange={(e) => setRangeFrom(e.target.value)}
+            />
+          </label>
+          <label>
+            종료일
+            <input
+              type="date"
+              min={rangeFrom}
+              value={rangeTo}
+              onChange={(e) => setRangeTo(e.target.value)}
+            />
+          </label>
+          <button
+            className="outline"
+            disabled={!rangeRows.length || rangeFrom > rangeTo}
+            onClick={download}
+          >
+            CSV 다운로드 ({rangeRows.length}건)
+          </button>
+        </section>
+      )}
       {canApprove && pendingRows.length > 0 && (
         <section className="card schedule-approval-queue">
           <div className="card-title">
@@ -3898,7 +3912,7 @@ function Schedule({
           </button>
           <b>
             {viewMode === "day"
-              ? selectedDay.label
+              ? <time dateTime={selectedDate}>{formatKoreanDate(selectedDate)}</time>
               : viewMode === "week"
                 ? `${days[0].label} ~ ${days[6].label}`
                 : monthLabel}
@@ -3934,6 +3948,12 @@ function Schedule({
           ))}
         </div>
         <div className="schedule-summary">
+          {fromAx && viewMode === "day" && (
+            <>
+              <span>근무 예정 인원 <b>{new Set(plannedShifts.map((row) => row[4])).size}명</b></span>
+              <span>근무 일정 <b>{workCount}건</b></span>
+            </>
+          )}
           {categoryCounts.length ? (
             categoryCounts.map((item) => (
               <span
@@ -9404,8 +9424,11 @@ function App() {
     return () => document.removeEventListener("input", onMoneyInput, true);
   }, []);
   const [navigationContext, setNavigationContext] = useState({});
-  const [mode, setMode] = useState("manager");
-  const [active, setActive] = useState("dashboard");
+  const [accountMode, setMode] = useState("manager");
+  const [activePage, setActive] = useState("dashboard");
+  const [axScheduleLink, setAxScheduleLink] = useState(() =>
+    parseAxScheduleLink(window.location.search),
+  );
   const [visitedScreens, setVisitedScreens] = useState({
     manager: ["dashboard"],
     employee: ["employeeHome"],
@@ -9415,6 +9438,11 @@ function App() {
   const [schedules, setSchedules] = useState(
     supabase ? {} : initialScheduleByDate,
   );
+  const publishedSchedules = useMemo(() => Object.fromEntries(
+    Object.entries(schedules).map(([date, rows]) => [
+      date, rows.filter((row) => row[8] === "approved" && row[11] === "published"),
+    ]),
+  ), [schedules]);
   const [leaveRequests, setLeaveRequests] = useState(
     supabase ? [] : initialLeaveRequests,
   );
@@ -9433,6 +9461,9 @@ function App() {
     invitation: null,
   });
   const [authLoading, setAuthLoading] = useState(Boolean(supabase));
+  const showAxSchedule = mayOpenAxSchedule(axScheduleLink, authContext);
+  const mode = showAxSchedule ? "manager" : accountMode;
+  const active = showAxSchedule ? "schedule" : activePage;
   const [authStalled, setAuthStalled] = useState(false);
   const [workforceLoading, setWorkforceLoading] = useState(false);
   const [workforceError, setWorkforceError] = useState("");
@@ -9512,7 +9543,8 @@ function App() {
         if (
           accountRole === "manager" &&
           !context.membership &&
-          !context.managementAccount
+          !context.managementAccount &&
+          !parseAxScheduleLink(window.location.search)
         ) {
           await ensureManagerOrganization(context.session);
           context = await getAuthContext();
@@ -9540,7 +9572,9 @@ function App() {
           activeOrganizationRef.current = nextOrganizationId;
           const restored = restoreWorkforceSnapshot(context);
           if (isAccountOrBusinessSwitch && !restored) clearWorkforceState();
-          setWorkforceLoading(Boolean(nextOrganizationId && !restored));
+          setWorkforceLoading(Boolean(nextOrganizationId && (
+            !restored || mayOpenAxSchedule(parseAxScheduleLink(window.location.search), context)
+          )));
         }
         activeAccountRef.current = nextAccountKey;
         setAuthStalled(false);
@@ -9813,6 +9847,7 @@ function App() {
           item.approval_status || "approved",
           person.sortOrder,
           Boolean(item.break_paid),
+          item.status,
         ]);
         return result;
       }, {});
@@ -9919,12 +9954,20 @@ function App() {
     }
   };
   useEffect(() => {
-    if (authContext.membership)
+    if (authContext.membership && (!axScheduleLink || showAxSchedule))
       refreshWorkforce().catch((error) =>
         setToast(error.message || "업무 데이터를 불러오지 못했습니다."),
       );
-  }, [authContext.membership?.organization_id]);
+  }, [authContext.membership?.organization_id, showAxSchedule]);
+  const leaveAxSchedule = () => {
+    if (!axScheduleLink) return;
+    const url = new URL(window.location.href);
+    for (const key of ["axView", "organization", "date"]) url.searchParams.delete(key);
+    window.history.replaceState(window.history.state, "", url);
+    setAxScheduleLink(null);
+  };
   const navigateManager = (id, context = {}) => {
+    leaveAxSchedule();
     setNavigationContext(context);
     setActive(id);
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -10160,23 +10203,29 @@ function App() {
             ← 근태 확인 목록
           </button>
         )}
-        <ScheduleCategorySummary
-          employees={employees}
-          scheduleByDate={schedules}
-          onSelect={openEmployeeDetail}
-          canManage={canManageSchedule}
-        />
+        {!showAxSchedule && (
+          <ScheduleCategorySummary
+            employees={employees}
+            scheduleByDate={schedules}
+            onSelect={openEmployeeDetail}
+            canManage={canManageSchedule}
+          />
+        )}
         <Schedule
-          initialDate={navigationContext.date}
+          key={showAxSchedule ? axScheduleLink.date : undefined}
+          initialDate={showAxSchedule ? axScheduleLink.date : navigationContext.date}
+          axWorkplaceName={showAxSchedule
+            ? authContext.membership.timefit_user_organizations?.name || "현재 사업장"
+            : null}
           setModal={setModal}
           employees={employees}
           onSelect={openEmployeeDetail}
-          scheduleByDate={schedules}
+          scheduleByDate={showAxSchedule ? publishedSchedules : schedules}
           leaveRequests={leaveRequests}
-          canApprove={canApproveSchedule}
+          canApprove={!showAxSchedule && canApproveSchedule}
           onReview={reviewSchedule}
           onEdit={(schedule) => setModal({ type: "scheduleEdit", schedule })}
-          canManage={canManageSchedule}
+          canManage={!showAxSchedule && canManageSchedule}
         />
       </>
     ),
@@ -10431,6 +10480,7 @@ function App() {
       return;
     const key = accountModeStorageKey(authContext);
     if (key) window.localStorage.setItem(key, nextMode);
+    leaveAxSchedule();
     setMode(nextMode);
     setModal(null);
     setNavigationContext({});
@@ -11029,6 +11079,22 @@ function App() {
       </main>
     );
   if (!authContext.session) return <AuthScreen notice={authError} />;
+  if (axScheduleLink && !showAxSchedule) {
+    return (
+      <main className="auth-page">
+        <section className="auth-card">
+          <div className="auth-brand"><span>✓</span><b>timefit</b></div>
+          <h1>근무표를 열 수 없어요</h1>
+          <p role="alert" className="auth-description">
+            {axScheduleLink.status === "invalid"
+              ? "AX 채팅에서 근무표 링크를 다시 열어 주세요."
+              : "이 사업장의 근무표 조회 권한이 있는 계정으로 로그인해 주세요."}
+          </p>
+          <a className="outline" href="/">TimeFit 홈</a>
+        </section>
+      </main>
+    );
+  }
   const hasWorkforceSnapshot =
     employees.length > 0 ||
     Object.keys(schedules).length > 0 ||
@@ -11175,12 +11241,12 @@ function App() {
               </button>
             </section>
           )}
-          {workforceLoading && !hasWorkforceSnapshot ? (
+          {workforceLoading && (showAxSchedule || !hasWorkforceSnapshot) ? (
             <section className="card workforce-initial-loading">
               <LoadingBar label="사업장 업무 데이터를 불러오는 중…" />
             </section>
           ) : (
-            content
+            showAxSchedule && workforceError ? null : content
           )}
         </div>
       </main>
