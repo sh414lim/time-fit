@@ -3,7 +3,6 @@ import { authorizeFinance, financeError, methodNotAllowed } from './_finance-ser
 import { loadActiveGranterSyncRun, loadLatestGranterAnalytics, persistInlineGranterAnalytics } from './_granter-sync-store.js';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const CACHE_TTL_MS = 10 * 60 * 1000;
 const TRANSACTION_LIMIT = 4000;
 const FALLBACK_HISTORY_START = '2018-01-01';
 const REQUEST_GAP_MS = 350;
@@ -52,9 +51,6 @@ const ASSET_TYPES = Object.freeze([
   'ECOMMERCE',
   'MERCHANT_GROUP',
 ]);
-
-const cache = globalThis.__timefitGranterFinanceAnalyticsCache
-  || (globalThis.__timefitGranterFinanceAnalyticsCache = new Map());
 
 const number = value => {
   const parsed = Number(value);
@@ -306,12 +302,6 @@ export function granterBudgetForScope(scope, { background = false } = {}) {
     : { budgetMs: 110000, timeoutMs: 30000 };
 }
 
-export function granterPayloadCacheable(payload) {
-  return !(payload?.sourceStatus || []).some(item =>
-    item.status === 'failed' && (item.statusCode === 429 || Number(item.statusCode) >= 500),
-  );
-}
-
 async function loadAssets(attempts, requestPolicy) {
   const settled = await settleGranterRequests(ASSET_TYPES.map(assetType => async () => {
     const result = await granterRequestWithRetry('/api/public-docs/assets', { method: 'POST', body: { assetType } }, attempts, requestPolicy);
@@ -504,27 +494,25 @@ export async function buildAnalytics({ from, to, scope, background = false, onSo
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return methodNotAllowed(res);
+  res.setHeader('Cache-Control', 'private, no-store');
   const { organizationId, from, to } = req.query || {};
   const scope = req.query?.scope === 'all' ? 'all' : 'period';
   const forceRefresh = req.query?.refresh === '1';
-  const latestSaved = req.query?.latestSaved === '1';
   if (!DATE_PATTERN.test(from || '') || !DATE_PATTERN.test(to || '') || from > to) return res.status(400).json({ ok: false, error: '조회 기간을 확인해 주세요.' });
   const effectiveTo = scope === 'all' ? todayInSeoul() : to;
   const auth = await authorizeFinance(req, organizationId, { permissionsAny: ['finance.view', 'expense.manage', 'expense.card.manage'] });
   if (!auth) return res.status(req.headers.authorization ? 403 : 401).json({ ok: false, error: '재무 조회 권한이 필요합니다.' });
   if (!granterConfigured()) return res.status(200).json({ ok: true, configured: false, error: 'Granter API 키가 설정되지 않았습니다.' });
 
-  const cacheKey = `${organizationId}:${scope}:${from}:${effectiveTo}`;
-  const cached = cache.get(cacheKey);
-  if (!forceRefresh && !latestSaved && cached && Date.now() - cached.createdAt < CACHE_TTL_MS) return res.status(200).json({ ...cached.payload, cached: true });
   if (!forceRefresh) {
-    const persisted = await loadLatestGranterAnalytics({ organizationId, scope, from, to: effectiveTo }).catch(() => null);
-    if (persisted) {
-      cache.set(cacheKey, { createdAt: Date.now(), payload: persisted });
-      return res.status(200).json(persisted);
+    try {
+      const persisted = await loadLatestGranterAnalytics({ organizationId, scope, from, to: effectiveTo });
+      if (persisted) return res.status(200).json(persisted);
+      const activeSyncRun = await loadActiveGranterSyncRun({ organizationId, scope, from, to: effectiveTo });
+      return res.status(200).json({ ok: true, configured: true, syncRequired: true, activeSyncRun, scope, range: { from, to: effectiveTo } });
+    } catch (error) {
+      return financeError(res, error, '저장된 그랜터 장부를 불러오지 못했습니다.');
     }
-    const activeSyncRun = await loadActiveGranterSyncRun({ organizationId, scope, from, to: effectiveTo }).catch(() => null);
-    return res.status(200).json({ ok: true, configured: true, syncRequired: true, activeSyncRun, scope, range: { from, to: effectiveTo } });
   }
   if (scope === 'all') {
     const activeSyncRun = await loadActiveGranterSyncRun({ organizationId, scope, from, to: effectiveTo }).catch(() => null);
@@ -532,11 +520,9 @@ export default async function handler(req, res) {
   }
   try {
     const payload = await buildAnalytics({ from, to: effectiveTo, scope });
-    if (granterPayloadCacheable(payload)) cache.set(cacheKey, { createdAt: Date.now(), payload });
     await persistInlineGranterAnalytics({ organizationId, userId: auth.user.id, scope, from, to: effectiveTo, payload }).catch(error => {
       console.warn('Granter inline snapshot persistence failed', { message: error?.message, status: error?.status });
     });
-    if (cache.size > 20) cache.delete(cache.keys().next().value);
     return res.status(200).json(payload);
   } catch (error) {
     return financeError(res, error, 'Granter 재무 데이터를 불러오지 못했습니다.');

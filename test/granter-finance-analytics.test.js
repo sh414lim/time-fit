@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import analyticsHandler, {
   groupGranterFinanceRows,
   granterAttemptsForScope,
   granterBudgetForScope,
-  granterPayloadCacheable,
   normalizeGranterFinanceTicket,
   settleGranterRequests,
   summarizeGranterFinanceRows,
@@ -99,15 +98,58 @@ test('Granter reference requests run serially to avoid authentication rate limit
   assert.deepEqual(results.map(result => result.status), ['fulfilled', 'fulfilled', 'fulfilled']);
 });
 
-test('current-month requests avoid retry storms and transient partial responses are not cached', () => {
+test('inline requests have a shorter budget than background syncs', () => {
   assert.equal(granterAttemptsForScope('period'), 1);
   assert.equal(granterAttemptsForScope('all'), 2);
   assert.deepEqual(granterBudgetForScope('period'), { budgetMs: 26000, timeoutMs: 8000 });
   assert.deepEqual(granterBudgetForScope('period', { background: true }), { budgetMs: 110000, timeoutMs: 15000 });
   assert.deepEqual(granterBudgetForScope('all'), { budgetMs: 110000, timeoutMs: 30000 });
-  assert.equal(granterPayloadCacheable({ sourceStatus: [{ status: 'loaded', statusCode: null }] }), true);
-  assert.equal(granterPayloadCacheable({ sourceStatus: [{ status: 'failed', statusCode: 429 }] }), false);
-  assert.equal(granterPayloadCacheable({ sourceStatus: [{ status: 'failed', statusCode: 503 }] }), false);
+});
+
+test('reopening the same month reads the latest completed sync from storage', async t => {
+  const environment = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    GRANTER_READ_API_KEY: 'fixture-granter-key',
+  };
+  const previous = Object.fromEntries(Object.keys(environment).map(key => [key, process.env[key]]));
+  Object.assign(process.env, environment);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  let persistedRun = 'first-run';
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    assert.equal(url.origin, environment.SUPABASE_URL);
+    if (url.pathname === '/auth/v1/user') return Response.json({ id: 'manager-1' });
+    if (url.pathname.endsWith('/timefit_user_organizations')) return Response.json([{ owner_id: 'manager-1' }]);
+    assert.ok(url.pathname.endsWith('/timefit_user_granter_sync_runs'));
+    return Response.json([{
+      id: persistedRun,
+      status: 'partial',
+      result_payload: { configured: true, transactions: [{ id: persistedRun }] },
+    }]);
+  });
+  const request = {
+    method: 'GET',
+    headers: { authorization: 'Bearer session' },
+    query: { organizationId: 'organization-1', from: '2026-11-01', to: '2026-11-30' },
+  };
+  const response = () => ({
+    headers: new Map(),
+    setHeader(name, value) { this.headers.set(name, value); },
+    status(code) { assert.equal(code, 200); return this; },
+    json(payload) { this.payload = payload; return this; },
+  });
+  const initial = await analyticsHandler(request, response());
+  assert.equal(initial.payload.syncRun.id, 'first-run');
+  persistedRun = 'latest-run';
+  const reopened = await analyticsHandler(request, response());
+  assert.equal(reopened.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(reopened.payload.syncRun.id, 'latest-run');
+  assert.equal(reopened.payload.transactions[0].id, 'latest-run');
 });
 
 test('a partial refresh cannot remove a previously loaded transaction source', () => {

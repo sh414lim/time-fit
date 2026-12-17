@@ -9,19 +9,16 @@ async function accessToken() {
   return session.access_token;
 }
 
-export async function loadGranterFinanceAnalytics({ organizationId, from, to, scope = 'all', refresh = false, latestSaved = false }) {
+export async function loadGranterFinanceAnalytics({ organizationId, from, to, scope = 'all' }) {
   const token = await accessToken();
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const search = new URLSearchParams({
-      organizationId, from, to, scope,
-      ...(refresh ? { refresh: '1' } : {}),
-      ...(latestSaved ? { latestSaved: '1' } : {}),
-    });
+    const search = new URLSearchParams({ organizationId, from, to, scope });
     const response = await fetch(`/api/granter-finance-analytics?${search}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
+      cache: 'no-store',
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || 'Granter 장부를 불러오지 못했습니다.');
