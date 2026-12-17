@@ -23,6 +23,7 @@ async function executeGranterFinanceSync(input) {
       from: input.from,
       to: input.to,
       scope: input.scope,
+      background: true,
       onSourceSettled: async source => {
         const failed = source.status === 'failed';
         statuses.push({

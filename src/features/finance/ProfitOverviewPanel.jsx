@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadProfitOverview } from '../../lib/supabase';
+import { readViewCache, writeViewCache } from '../../lib/viewCache';
 
 const won = value => `${Number(value || 0).toLocaleString('ko-KR')}원`;
 const shortWon = value => {
@@ -26,22 +27,43 @@ function ProfitChart({ rows = [] }) {
   </svg>;
 }
 
-export default function ProfitOverviewPanel({ organizationId, from, to }) {
-  const [overview, setOverview] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const load = async (refresh = false) => {
-    setLoading(true); setError('');
-    try { setOverview(await loadProfitOverview({ organizationId, from, to, refresh })); }
-    catch (nextError) { setError(nextError.message || '손익 현황을 불러오지 못했습니다.'); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { if (organizationId) load(false); }, [organizationId, from, to]);
+export default function ProfitOverviewPanel({ accountId, organizationId, from, to }) {
+  const cacheKey = `profit-overview:${accountId}:${organizationId}:${from}:${to}`;
+  const [request, setRequest] = useState(null);
+  const versionRef = useRef(0);
+  const snapshot = request?.key === cacheKey ? request : null;
+  const overview = snapshot?.data || readViewCache(cacheKey, Date.now(), Infinity);
+  const loading = snapshot?.loading ?? !overview;
+  const error = snapshot?.error || '';
+  const load = useCallback(async (refresh = false, retry = false) => {
+    if (!organizationId) return;
+    const version = ++versionRef.current;
+    const cached = readViewCache(cacheKey, Date.now(), Infinity);
+    if (cached && !refresh && !retry) {
+      setRequest({ key: cacheKey, data: cached, loading: false });
+      return;
+    }
+    setRequest({ key: cacheKey, data: cached, loading: true });
+    try {
+      const next = await loadProfitOverview({ organizationId, from, to, refresh });
+      if (version !== versionRef.current) return;
+      if (next) writeViewCache(cacheKey, next);
+      setRequest({ key: cacheKey, data: next || cached, loading: false });
+    } catch (nextError) {
+      if (version === versionRef.current) setRequest({
+        key: cacheKey, data: cached, loading: false, error: nextError.message || '손익 현황을 불러오지 못했습니다.',
+      });
+    }
+  }, [cacheKey, organizationId, from, to]);
+  useEffect(() => {
+    void load();
+    return () => { versionRef.current += 1; };
+  }, [load]);
   const totals = overview?.totals || {};
   const failedGates = overview?.completeness?.hardGates?.filter(gate => !gate.passed) || [];
   return <section className="profit-overview" aria-busy={loading}>
     <header><div><span>TIMEFIT PROFIT</span><h3>매장 손익 현황</h3><p>매출·구매비·인건비·운영비를 저장된 데이터로 계산합니다.</p></div><div className="profit-overview-state"><b className={overview?.status || 'incomplete'}>{statusLabel[overview?.status] || '계산 중'}</b><button type="button" className="outline" onClick={() => load(true)} disabled={loading}>↻ 저장 데이터 다시 계산</button></div></header>
-    {error && <div className="finance-hub-warning" role="alert">{error}<button type="button" onClick={() => load(false)}>다시 시도</button></div>}
+    {error && <div className="finance-hub-warning" role="alert">{error}<button type="button" onClick={() => load(false, true)}>다시 시도</button></div>}
     {loading && !overview ? <div className="profit-overview-loading">저장된 손익 집계를 불러오는 중입니다.</div> : overview && <>
       <div className="profit-overview-kpis">
         <article><span>순매출</span><b>{won(totals.netSales)}</b><small>POS 매출 기준</small></article>

@@ -18,6 +18,7 @@ export function filterGranterRows(rows = [], filters = {}) {
       row.contact,
       row.businessNumber,
       row.ticketTypeLabel,
+      row.amount,
       ...(row.tags || []).map(tag => tag.name),
     ].join(' ').toLowerCase();
     return (!query || haystack.includes(query) || (normalizedQuery.length >= 3 && String(row.businessNumber || '').replace(/\D/g, '').includes(normalizedQuery)))
@@ -30,6 +31,12 @@ export function filterGranterRows(rows = [], filters = {}) {
       && (!filters.direction || row.direction === filters.direction)
       && (!filters.included || (filters.included === 'included' ? row.isIncluded : !row.isIncluded));
   });
+}
+
+export function preservesGranterSources(previous, next) {
+  if (!previous || !next?.partial) return true;
+  const failedSources = new Set(next.sourceStatus?.filter(source => source.status === 'failed').map(source => source.ticketType));
+  return !previous.sourceStatus?.some(source => source.status === 'loaded' && source.count > 0 && failedSources.has(source.ticketType));
 }
 
 export function summarizeFilteredGranterRows(rows = []) {

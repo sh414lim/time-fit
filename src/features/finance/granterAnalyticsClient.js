@@ -9,12 +9,16 @@ async function accessToken() {
   return session.access_token;
 }
 
-export async function loadGranterFinanceAnalytics({ organizationId, from, to, scope = 'all', refresh = false }) {
+export async function loadGranterFinanceAnalytics({ organizationId, from, to, scope = 'all', refresh = false, latestSaved = false }) {
   const token = await accessToken();
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const search = new URLSearchParams({ organizationId, from, to, scope, ...(refresh ? { refresh: '1' } : {}) });
+    const search = new URLSearchParams({
+      organizationId, from, to, scope,
+      ...(refresh ? { refresh: '1' } : {}),
+      ...(latestSaved ? { latestSaved: '1' } : {}),
+    });
     const response = await fetch(`/api/granter-finance-analytics?${search}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,

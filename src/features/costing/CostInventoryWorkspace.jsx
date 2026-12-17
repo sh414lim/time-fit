@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { quoteManualMenu } from '../../../shared/costing/menuQuote.js';
-import { getAuthContext, supabase } from '../../lib/supabase';
+import { getAuthContext, isAuthSessionError, supabase } from '../../lib/supabase';
+import { authContextEvent } from '../../lib/webNavigationState';
 import { createStockApi } from './stockApi.js';
 import { canEstimateMenu, canManageCosting, createWorkspaceStockLoader, displayDecimal } from './workspaceModel.js';
 import { normalizeManualMoneyInput, manualLineFieldIssues } from './manualInput.js';
@@ -136,7 +138,7 @@ export default function CostInventoryWorkspace({ authContext, embedded = false, 
   };
   if(isAdmin)return <AdminWorkspace key={workspaceKey} cacheKey={workspaceKey} api={api} organizationId={organizationId} organizationName={authContext?.membership?.timefit_user_organizations?.name} embedded={embedded} stock={stock.organizationId===organizationId&&stock.accountKey===workspaceKey?stock:{kind:'idle'}} onStockRefresh={reason=>{if(reason==='load'||['ready','empty'].includes(stock.kind))loader.current?.refresh(organizationId);}} calculator={<Estimator/>}/>;
   return <div className={styles.workspace+(embedded?' '+styles.embeddedWorkspace:'')}>
-    <div className={styles.masthead}><div><p className={styles.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴의 재료비를 계산하고 연결된 사업장의 재고를 확인하세요.</p></div>{!embedded && <a href="/" className={styles.outline}>타임핏 홈으로</a>}</div>
+    <div className={styles.masthead}><div><p className={styles.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴의 재료비를 계산하고 연결된 사업장의 재고를 확인하세요.</p></div>{!embedded && <Link href="/" className={styles.outline}>타임핏 홈으로</Link>}</div>
     <div className={styles.workspaceBar}><span className={styles.workplace}>{authContext?.membership?.timefit_user_organizations?.name || '현재 사업장'}</span><span>원가 계산은 임시 입력 기준 · 재고 변경 없음</span></div>
     <div className={styles.tabs} role="tablist" aria-label="원가·재고 업무" aria-orientation="horizontal" onKeyDown={handleTabKeyDown}>{canEstimate && <button ref={node=>{tabRefs.current.calculator=node;}} id={tabId+'-calculator'} aria-controls={tabId+'-calculator-panel'} type="button" role="tab" tabIndex={activeTab==='calculator'?0:-1} aria-selected={activeTab==='calculator'} className={activeTab==='calculator'?styles.activeTab:''} onClick={()=>setTab('calculator')}>메뉴 원가 계산</button>}<button ref={node=>{tabRefs.current.stock=node;}} id={tabId+'-stock'} aria-controls={tabId+'-stock-panel'} type="button" role="tab" tabIndex={activeTab==='stock'?0:-1} aria-selected={activeTab==='stock'} className={activeTab==='stock'?styles.activeTab:''} onClick={()=>setTab('stock')}>재고 현황{!stockReadEnabled && <span>연결 준비</span>}</button></div>
     {canEstimate && <div id={tabId+'-calculator-panel'} hidden={activeTab!=='calculator'} role="tabpanel" tabIndex={0} aria-labelledby={tabId+'-calculator'}><Estimator api={api} organizationId={organizationId}/></div>}
@@ -147,25 +149,65 @@ export default function CostInventoryWorkspace({ authContext, embedded = false, 
 export function CostInventoryEntry() {
   const [entry,setEntry] = useState({ kind:'loading' }); const [retry,setRetry] = useState(0);
   useEffect(()=>{
-    let active = true; let generation = 0; const timers = new Set();
+    let active = true;
+    let generation = 0;
+    let userId = null;
+    let lastRefreshAt = 0;
+    let refreshTimer;
     const refresh = async()=>{
       const current = ++generation;
-      try { const context=await getAuthContext(); if (active && current===generation) setEntry({ kind:context.session ? context.membership?.organization_id?'ready':'no_organization' : 'signed_out',context }); }
-      catch { if (active && current===generation) setEntry({ kind:'unavailable' }); }
+      lastRefreshAt = Date.now();
+      try {
+        const context = await getAuthContext();
+        if (!active || current !== generation) return;
+        userId = context.session?.user?.id || null;
+        setEntry({ kind: userId ? context.membership?.organization_id ? 'ready' : 'no_organization' : 'signed_out', context });
+      } catch (error) {
+        if (!active || current !== generation) return;
+        if (isAuthSessionError(error)) {
+          userId = null;
+          clearAdminCache();
+          clearImagePreviews();
+          setEntry({ kind: 'signed_out' });
+        } else {
+          setEntry(previous => previous.kind === 'ready' ? previous : { kind: 'unavailable' });
+        }
+      }
     };
-    refresh();
+    const recheckWhenVisible = () => {
+      if (document.visibilityState === 'visible' && userId && Date.now() - lastRefreshAt >= 60_000)
+        void refresh();
+    };
+    void refresh();
+    document.addEventListener('visibilitychange', recheckWhenVisible);
     const subscription = supabase?.auth.onAuthStateChange((event,session)=>{
-      if (event==='INITIAL_SESSION') return;
-      if (!session) { clearAdminCache();clearImagePreviews();generation+=1; if(active)setEntry({ kind:'signed_out' }); return; }
-      if (event==='SIGNED_IN' && active) setEntry(prev=>prev.kind==='ready'&&prev.context?.session?.user?.id===session.user.id?prev:{kind:'loading'});
-      const timer=setTimeout(()=>{timers.delete(timer);if(active)refresh();},0);timers.add(timer);
+      const nextUserId = session?.user?.id;
+      const action = authContextEvent(event, nextUserId, userId);
+      if (!action) return;
+      generation += 1;
+      clearTimeout(refreshTimer);
+      clearAdminCache();
+      clearImagePreviews();
+      if (action === 'sign-out') {
+        userId = null;
+        setEntry({ kind: 'signed_out' });
+      } else {
+        userId = nextUserId;
+        setEntry({ kind: 'loading' });
+        refreshTimer = setTimeout(() => void refresh(), 0);
+      }
     });
-    return ()=>{active=false;generation+=1;for(const timer of timers)clearTimeout(timer);subscription?.data?.subscription?.unsubscribe();};
+    return () => {
+      active = false;
+      clearTimeout(refreshTimer);
+      document.removeEventListener('visibilitychange', recheckWhenVisible);
+      subscription?.data?.subscription?.unsubscribe();
+    };
   },[retry]);
   if (entry.kind==='ready') {
     const context=entry.context; const identity=[context.session.user.id,context.membership.organization_id,context.membership.role,context.managementAccount?.id,context.managementAccount?.status,...(context.managementAccount?.permissions || []).slice().sort()].join(':');
     return <CostInventoryWorkspace key={identity} authContext={context}/>;
   }
   const title=entry.kind==='loading'?'계정을 확인하고 있어요':entry.kind==='signed_out'?'로그인 후 원가·재고를 확인하세요':entry.kind==='no_organization'?'사업장 연결이 필요해요':'연결을 확인해 주세요';
-  return <div className={styles.workspace}><div className={styles.masthead}><div><span className={styles.eyebrow}>TIMEFIT</span><h1>원가·재고</h1></div><a href="/" className={styles.outline}>타임핏 홈으로</a></div><section className={styles.emptyState} aria-live="polite"><div className={styles.emptyIcon}>◇</div><h2>{title}</h2><p>{entry.kind==='signed_out'?'타임핏에 로그인하면 매입금액과 수율을 기준으로 메뉴의 원가를 계산할 수 있어요.':entry.kind==='loading'?'기존 타임핏 계정과 사업장 연결을 확인합니다.':'타임핏 홈에서 계정과 사업장 연결을 확인한 뒤 다시 시도해 주세요.'}</p>{entry.kind!=='loading' && <a href="/" className={styles.primary}>{entry.kind==='signed_out'?'타임핏 로그인':'타임핏 홈 열기'}</a>}{entry.kind==='unavailable' && <button type="button" className={styles.outline} onClick={()=>{setEntry({ kind:'loading' });setRetry(value=>value+1);}}>다시 확인</button>}</section></div>;
+  return <div className={styles.workspace}><div className={styles.masthead}><div><span className={styles.eyebrow}>TIMEFIT</span><h1>원가·재고</h1></div><Link href="/" className={styles.outline}>타임핏 홈으로</Link></div><section className={styles.emptyState} aria-live="polite"><div className={styles.emptyIcon}>◇</div><h2>{title}</h2><p>{entry.kind==='signed_out'?'타임핏에 로그인하면 매입금액과 수율을 기준으로 메뉴의 원가를 계산할 수 있어요.':entry.kind==='loading'?'기존 타임핏 계정과 사업장 연결을 확인합니다.':'타임핏 홈에서 계정과 사업장 연결을 확인한 뒤 다시 시도해 주세요.'}</p>{entry.kind!=='loading' && <Link href="/" className={styles.primary}>{entry.kind==='signed_out'?'타임핏 로그인':'타임핏 홈 열기'}</Link>}{entry.kind==='unavailable' && <button type="button" className={styles.outline} onClick={()=>{setEntry({ kind:'loading' });setRetry(value=>value+1);}}>다시 확인</button>}</section></div>;
 }

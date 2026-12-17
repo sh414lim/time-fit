@@ -1,6 +1,7 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { loadGranterFinanceAnalytics, loadGranterFinanceSyncRun, startGranterFinanceSync } from './granterAnalyticsClient';
-import { filterGranterRows, formatBusinessNumber, granterMetric, summarizeFilteredGranterRows } from './granterAnalyticsModel';
+import { filterGranterRows, formatBusinessNumber, granterMetric, preservesGranterSources, summarizeFilteredGranterRows } from './granterAnalyticsModel';
+import { readViewCache, writeViewCache } from '../../lib/viewCache';
 
 const won = value => `${Number(value || 0).toLocaleString('ko-KR')}원`;
 const compactWon = value => {
@@ -72,38 +73,83 @@ function BusinessDirectory({ contacts = [], groups = [] }) {
   })}</div>;
 }
 
-export default function GranterAnalyticsPanel({ organizationId, from, to }) {
-  const [scope, setScope] = useState('period');
-  const [view, setView] = useState('analytics');
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [syncRun, setSyncRun] = useState(null);
+const GRANTER_LEDGER_TYPES = { cards: 'EXPENSE_TICKET', banks: 'BANK_TRANSACTION_TICKET' };
+const GRANTER_LEDGER_TITLES = { transactions: '그랜터 전체 거래', cards: '그랜터 법인카드', banks: '그랜터 통장' };
+const EMPTY_FILTERS = { category: '', tag: '', asset: '', contact: '', businessNumber: '', ticketType: '', direction: '', included: 'included' };
+
+export default function GranterAnalyticsPanel({ accountId, organizationId, from, to, ledgerTab, onExportRows }) {
+  const [selectedScope, setScope] = useState('period');
+  const [selectedView, setView] = useState('analytics');
+  const scope = ledgerTab ? 'period' : selectedScope;
+  const view = ledgerTab ? 'transactions' : selectedView;
+  const forcedType = GRANTER_LEDGER_TYPES[ledgerTab];
+  const cacheKey = `granter:${accountId}:${organizationId}:${scope}:${from}:${to}`;
+  const [request, setRequest] = useState(null);
+  const versionRef = useRef(0);
+  const pendingRuns = useRef(new Map());
+  const snapshot = request?.key === cacheKey ? request : null;
+  const data = snapshot?.data || readViewCache(cacheKey, Date.now(), Infinity);
+  const loading = snapshot?.loading ?? !data;
+  const error = snapshot?.error || '';
+  const syncRun = snapshot?.run;
+  const syncing = ['queued', 'running'].includes(syncRun?.status);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const [filters, setFilters] = useState({ category: '', tag: '', asset: '', contact: '', businessNumber: '', ticketType: '', direction: '', included: 'included' });
-  const [page, setPage] = useState(1);
+  const [analysisFilters, setAnalysisFilters] = useState(EMPTY_FILTERS);
+  const [ledgerFilters, setLedgerFilters] = useState({ ...EMPTY_FILTERS, included: '' });
+  const filters = ledgerTab ? ledgerFilters : analysisFilters;
+  const setFilters = ledgerTab ? setLedgerFilters : setAnalysisFilters;
+  const [pages, setPages] = useState({});
+  const pageKey = ledgerTab || view;
+  const page = pages[pageKey] || 1;
+  const setPage = next => setPages(current => ({ ...current, [pageKey]: next }));
   const pageSize = 100;
 
-  const refresh = async (force = false) => {
-    setLoading(true); setError('');
+  const refresh = useCallback(async ({ force = false, afterSync = false } = {}) => {
+    if (!organizationId) return;
+    const version = ++versionRef.current;
+    const cached = readViewCache(cacheKey, Date.now(), Infinity);
+    const update = next => {
+      if (version === versionRef.current) setRequest({ key: cacheKey, data: cached, loading: false, ...next });
+    };
+    if (cached && !force && !afterSync) {
+      update({ run: pendingRuns.current.get(cacheKey) });
+      return;
+    }
+    update({ loading: true });
     try {
-      const result = await loadGranterFinanceAnalytics({ organizationId, from, to, scope, refresh: force });
-      if (!result.configured) throw new Error(result.error || 'Granter 연결 정보가 없습니다.');
-      if (result.syncRequired) {
-        if (result.activeSyncRun) setSyncRun(result.activeSyncRun);
-        else if (force) setSyncRun(await startGranterFinanceSync({ organizationId, from, to, scope }));
-        else setError('저장된 장부가 아직 없습니다. 다시 불러오기를 누르면 백그라운드 동기화를 시작합니다.');
+      if (force) {
+        const run = await startGranterFinanceSync({ organizationId, from, to, scope });
+        if (version === versionRef.current) pendingRuns.current.set(cacheKey, run);
+        update({ run });
         return;
       }
-      setData(result);
+      const result = await loadGranterFinanceAnalytics({ organizationId, from, to, scope, latestSaved: afterSync });
+      if (version !== versionRef.current) return;
+      if (!result.configured) throw new Error(result.error || 'Granter 연결 정보가 없습니다.');
+      if (result.syncRequired) {
+        const run = result.activeSyncRun;
+        if (run) pendingRuns.current.set(cacheKey, run);
+        update(run ? { run } : { error: '저장된 장부를 찾지 못했습니다. 다시 불러오기를 눌러 주세요.' });
+        return;
+      }
+      if (!preservesGranterSources(cached, result)) {
+        update({ error: '일부 원천을 갱신하지 못해 이전에 확인된 장부를 표시합니다.' });
+        return;
+      }
+      writeViewCache(cacheKey, result);
+      update({ data: result });
     } catch (nextError) {
-      setError(nextError.message || 'Granter 장부를 불러오지 못했습니다.');
-    } finally { setLoading(false); }
-  };
-  useEffect(() => { setSyncRun(null); if (organizationId) refresh(false); }, [organizationId, from, to, scope]);
+      update({ error: nextError.message || 'Granter 장부를 불러오지 못했습니다.' });
+    }
+  }, [cacheKey, organizationId, from, to, scope]);
   useEffect(() => {
-    if (!syncRun?.id || !['queued', 'running'].includes(syncRun.status)) return undefined;
+    void refresh();
+    return () => { versionRef.current += 1; };
+  }, [refresh]);
+  useEffect(() => {
+    if (!syncRun?.id || !syncing) return undefined;
+    const version = versionRef.current;
     let cancelled = false;
     let polling = false;
     const timer = window.setInterval(async () => {
@@ -111,39 +157,68 @@ export default function GranterAnalyticsPanel({ organizationId, from, to }) {
       polling = true;
       try {
         const run = await loadGranterFinanceSyncRun({ organizationId, runId: syncRun.id });
-        if (cancelled) return;
-        setSyncRun(run);
-        if (['succeeded', 'partial'].includes(run.status)) await refresh(false);
-        else if (run.status === 'failed') setError(run.error_message || '전체 기간 동기화를 완료하지 못했습니다.');
+        if (cancelled || version !== versionRef.current) return;
+        if (!['queued', 'running'].includes(run.status)) pendingRuns.current.delete(cacheKey);
+        setRequest(current => ({
+          ...current,
+          run,
+          error: run.status === 'failed' ? run.error_message || '그랜터 동기화를 완료하지 못했습니다.' : '',
+        }));
+        if (['succeeded', 'partial'].includes(run.status)) await refresh({ afterSync: true });
       } catch (nextError) {
-        if (!cancelled) setError(nextError.message || '동기화 상태를 확인하지 못했습니다.');
+        if (!cancelled && version === versionRef.current)
+          setRequest(current => ({ ...current, error: nextError.message || '동기화 상태를 확인하지 못했습니다.' }));
       } finally {
         polling = false;
       }
     }, 2000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [organizationId, syncRun?.id, syncRun?.status, syncRun?.completed_sources, syncRun?.failed_sources]);
+  }, [cacheKey, organizationId, syncRun?.id, syncing, refresh]);
 
-  const rows = data?.transactions || [];
-  const filteredRows = useMemo(() => filterGranterRows(rows, { ...filters, query: deferredQuery }), [rows, filters, deferredQuery]);
+  const filteredRows = useMemo(() => filterGranterRows(data?.transactions, {
+    ...filters, ticketType: forcedType || filters.ticketType, query: deferredQuery,
+  }), [data?.transactions, filters, forcedType, deferredQuery]);
   const filteredSummary = useMemo(() => summarizeFilteredGranterRows(filteredRows), [filteredRows]);
   const invoiceRows = useMemo(() => filterGranterRows(data?.taxInvoices || [], { query: deferredQuery }), [data?.taxInvoices, deferredQuery]);
-  const invoicePages = Math.max(1, Math.ceil(invoiceRows.length / pageSize));
-  const pagedInvoices = invoiceRows.slice((page - 1) * pageSize, page * pageSize);
-  useEffect(() => { setPage(1); }, [data, deferredQuery]);
+  const visibleRows = view === 'tax' ? invoiceRows : filteredRows;
+  const pageCount = Math.max(1, Math.ceil(visibleRows.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pagedRows = visibleRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const groups = data?.groups || {};
-  const selectFilter = (key, value) => { setFilters(current => ({ ...current, [key]: value })); setView('transactions'); };
-  const resetFilters = () => { setFilters({ category: '', tag: '', asset: '', contact: '', businessNumber: '', ticketType: '', direction: '', included: 'included' }); setQuery(''); };
+  const selectFilter = (key, value) => {
+    setAnalysisFilters(current => ({ ...current, [key]: value }));
+    setPages(current => ({ ...current, transactions: 1 }));
+    setView('transactions');
+  };
+  const resetFilters = () => { setFilters(ledgerTab ? { ...EMPTY_FILTERS, included: '' } : EMPTY_FILTERS); setQuery(''); setPage(1); };
+  const pagination = pageCount > 1 && <div className="granter-pagination">
+    <button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>이전</button>
+    <span>{currentPage} / {pageCount}</span>
+    <button type="button" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>다음</button>
+  </div>;
 
   return <section className="granter-analytics" aria-busy={loading}>
-    <header className="granter-analytics-header"><div><span>GRANTER LIVE BOOK</span><h3>그랜터 전체 장부 분석</h3><p>계정과목·태그·자산·거래처·세금계산서·사업자번호를 한 번에 조회합니다.</p></div><div className="granter-analytics-actions"><div className="granter-scope-switch" role="group" aria-label="Granter 조회 범위"><button type="button" className={scope === 'all' ? 'active' : ''} onClick={() => setScope('all')}>전체 기간</button><button type="button" className={scope === 'period' ? 'active' : ''} onClick={() => setScope('period')}>선택 월</button></div><button className="outline" type="button" onClick={() => refresh(true)} disabled={loading || ['queued', 'running'].includes(syncRun?.status)}>↻ 다시 불러오기</button></div></header>
-    {loading && <div className="granter-loading"><i/><div><b>{scope === 'all' ? '전체 장부를 안전하게 나눠 불러오는 중입니다' : '선택 월 장부를 불러오는 중입니다'}</b><span>거래 유형별로 수집하고 그래프를 계산하고 있어요.</span></div></div>}
-    {syncRun && ['queued', 'running'].includes(syncRun.status) && <div className="granter-sync-progress" role="status"><div><span>전체 기간 동기화</span><b>{Number(syncRun.completed_sources || 0) + Number(syncRun.failed_sources || 0)}/{syncRun.total_sources || 12}개 원천 처리</b></div><i><em style={{ width: `${Math.min(100, (Number(syncRun.completed_sources || 0) + Number(syncRun.failed_sources || 0)) / Math.max(1, Number(syncRun.total_sources || 12)) * 100)}%` }}/></i><p>화면을 이동해도 서버에서 계속 수집하며, 다시 돌아오면 진행 상태를 복원합니다.</p></div>}
-    {error && <div className="finance-hub-warning" role="alert">{error}<button type="button" onClick={() => refresh(true)}>다시 시도</button></div>}
-    {!loading && data && <>
+    <header className="granter-analytics-header">
+      <div>
+        <h3>{GRANTER_LEDGER_TITLES[ledgerTab] || '그랜터 전체 장부 분석'}</h3>
+        {!ledgerTab && <p>계정과목·태그·자산·거래처·세금계산서·사업자번호를 한 번에 조회합니다.</p>}
+      </div>
+      <div className="granter-analytics-actions">
+        {!ledgerTab && <div className="granter-scope-switch" role="group" aria-label="Granter 조회 범위">
+          <button type="button" className={scope === 'all' ? 'active' : ''} onClick={() => setScope('all')}>전체 기간</button>
+          <button type="button" className={scope === 'period' ? 'active' : ''} onClick={() => setScope('period')}>선택 월</button>
+        </div>}
+        {ledgerTab && <button className="outline" type="button" onClick={() => onExportRows(filteredRows)} disabled={!filteredRows.length}>↓ 내보내기</button>}
+        <button className="outline" type="button" onClick={() => refresh({ force: true })} disabled={loading || syncing}>↻ {loading && data ? '갱신 중' : '다시 불러오기'}</button>
+      </div>
+    </header>
+    {loading && !data && <div className="granter-loading"><i/><div><b>{scope === 'all' ? '저장된 전체 장부를 불러오는 중입니다' : '선택 월 장부를 불러오는 중입니다'}</b></div></div>}
+    {syncing && <div className="granter-sync-progress" role="status"><div><span>그랜터 동기화</span><b>{Number(syncRun.completed_sources || 0) + Number(syncRun.failed_sources || 0)}/{syncRun.total_sources || 12}개 원천 처리</b></div><i><em style={{ width: `${Math.min(100, (Number(syncRun.completed_sources || 0) + Number(syncRun.failed_sources || 0)) / Math.max(1, Number(syncRun.total_sources || 12)) * 100)}%` }}/></i><p>화면을 이동해도 서버에서 계속 수집합니다.</p></div>}
+    {error && <div className="finance-hub-warning" role="alert">{error}<button type="button" disabled={loading || syncing} onClick={() => refresh({ force: true })}>다시 시도</button></div>}
+    {data && <>
       <div className="granter-connection-line"><span className="connected">● 연결됨</span><b>{data.workspace?.name}</b><span>{data.range?.from} ~ {data.range?.to}</span><span>API {data.apiRevision || '리비전 미확인'}</span>{data.persisted ? <span>저장본 · {data.syncRun?.finishedAt ? new Date(data.syncRun.finishedAt).toLocaleString('ko-KR') : '완료'}</span> : null}<span>계정과목 {data.references?.accountingCategoryCount || 0}개</span><span>태그 {data.references?.tags?.length || 0}개</span><span>자산 {data.references?.assets?.length || 0}개</span><span>거래처 {data.references?.contactCount || 0}개</span></div>
       {data.warnings?.length ? <div className="granter-partial-warning">{data.partial ? `${data.sourceStatus?.filter(item => item.status === 'loaded').length || 0}/${data.sourceStatus?.length || 0}개 원천을 먼저 표시합니다. 일시 제한 원천은 다시 불러오기로 재시도할 수 있습니다.` : `일부 미연동·권한 제한 원천 ${data.warnings.length}개는 제외했습니다. 연결된 원천 데이터는 모두 표시합니다.`}</div> : null}
-      <nav className="granter-subtabs" aria-label="Granter 장부 보기">{[['analytics','분류·그래프'],['transactions','전체 거래'],['tax','세금계산서'],['business','사업자번호']].map(([id, label]) => <button key={id} type="button" className={view === id ? 'active' : ''} onClick={() => setView(id)}>{label}{id === 'tax' ? <em>{data.taxInvoices?.length || 0}</em> : null}</button>)}</nav>
+      {!ledgerTab && <nav className="granter-subtabs" aria-label="Granter 장부 보기">{[['analytics','분류·그래프'],['transactions','전체 거래'],['tax','세금계산서'],['business','사업자번호']].map(([id, label]) => <button key={id} type="button" className={view === id ? 'active' : ''} onClick={() => setView(id)}>{label}{id === 'tax' ? <em>{data.taxInvoices?.length || 0}</em> : null}</button>)}</nav>}
 
       {view === 'analytics' && <>
         <div className="granter-kpis"><article><span>장부 포함 입금</span><b>{won(data.summary?.inAmount)}</b><small>{data.summary?.includedCount || 0}건 포함</small></article><article><span>장부 포함 출금</span><b>{won(data.summary?.outAmount)}</b><small>순액 {won(data.summary?.netAmount)}</small></article><article><span>계정과목 분류</span><b>{data.summary?.classifiedCount || 0}건</b><small>미분류 {data.summary?.unclassifiedCount || 0}건</small></article><article><span>집계 제외</span><b>{data.summary?.excludedCount || 0}건</b><small>원천 전체 {data.summary?.sourceCount || 0}건</small></article></div>
@@ -152,9 +227,35 @@ export default function GranterAnalyticsPanel({ organizationId, from, to }) {
         <div className="granter-source-status"><header><h4>연동 원천 상태</h4><span>{data.sourceStatus?.filter(item => item.status === 'loaded').length || 0}/{data.sourceStatus?.length || 0}개 연결</span></header><div>{data.sourceStatus?.map(item => <article key={item.ticketType} className={item.status}><span>{item.label}</span><b>{item.count.toLocaleString('ko-KR')}건</b><small>{item.status === 'loaded' ? '불러옴' : item.reason || '미연동'}</small></article>)}</div></div>
       </>}
 
-      {view === 'transactions' && <><div className="granter-filter-panel"><label><span>통합 검색</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="거래처, 적요, 사업자번호, 계정과목 검색"/></label><select value={filters.ticketType} onChange={event => setFilters(current => ({ ...current, ticketType: event.target.value }))}><option value="">전체 원천</option>{groups.ticketTypes?.map(group => <option key={group.key} value={group.key}>{group.label}</option>)}</select><select value={filters.direction} onChange={event => setFilters(current => ({ ...current, direction: event.target.value }))}><option value="">입출금 전체</option><option value="in">입금·수입</option><option value="out">출금·지출</option></select><select value={filters.included} onChange={event => setFilters(current => ({ ...current, included: event.target.value }))}><option value="included">장부 포함</option><option value="excluded">집계 제외</option><option value="">전체</option></select><button className="outline" type="button" onClick={resetFilters}>초기화</button></div><div className="granter-filter-summary"><span>{filteredSummary.count.toLocaleString('ko-KR')}건</span><b>입금 {won(filteredSummary.inAmount)}</b><b>출금 {won(filteredSummary.outAmount)}</b>{data.transactionsTruncated ? <em>화면 성능을 위해 최신 4,000건을 표시합니다.</em> : null}</div><GranterTransactionTable rows={filteredRows}/></>}
+      {view === 'transactions' && <>
+        <div className="granter-filter-panel">
+          <label><span>통합 검색</span><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="거래처, 적요, 금액, 사업자번호, 계정과목 검색"/></label>
+          {!forcedType && <select aria-label="거래 원천" value={filters.ticketType}
+            onChange={event => { setFilters(current => ({ ...current, ticketType: event.target.value })); setPage(1); }}>
+            <option value="">전체 원천</option>{groups.ticketTypes?.map(group => <option key={group.key} value={group.key}>{group.label}</option>)}
+          </select>}
+          <select aria-label="입출금" value={filters.direction} onChange={event => { setFilters(current => ({ ...current, direction: event.target.value })); setPage(1); }}>
+            <option value="">입출금 전체</option><option value="in">입금·수입</option><option value="out">출금·지출</option>
+          </select>
+          <select aria-label="장부 포함 여부" value={filters.included} onChange={event => { setFilters(current => ({ ...current, included: event.target.value })); setPage(1); }}>
+            <option value="included">장부 포함</option><option value="excluded">집계 제외</option><option value="">전체</option>
+          </select>
+          <button className="outline" type="button" onClick={resetFilters}>초기화</button>
+        </div>
+        <div className="granter-filter-summary">
+          <span>{filteredSummary.count.toLocaleString('ko-KR')}건</span><b>입금 {won(filteredSummary.inAmount)}</b><b>출금 {won(filteredSummary.outAmount)}</b>
+          {data.transactionsTruncated && <em>최신 4,000건을 표시합니다.</em>}
+        </div>
+        {forcedType && !filteredRows.length && data.sourceStatus?.some(item => item.ticketType === forcedType && item.status === 'failed')
+          ? <div className="granter-partial-warning">이 거래 원천을 아직 불러오지 못했습니다.</div>
+          : <GranterTransactionTable rows={pagedRows}/>}
+        {pagination}
+      </>}
 
-      {view === 'tax' && <><div className="granter-list-head"><div><h4>세금계산서 전체</h4><p>공급자·공급받는자 사업자등록번호를 함께 표시합니다.</p></div><label><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="상호·사업자번호 검색"/></label></div><TaxInvoiceTable rows={pagedInvoices}/>{invoicePages > 1 && <div className="granter-pagination"><button type="button" disabled={page <= 1} onClick={() => setPage(value => value - 1)}>이전</button><span>{page} / {invoicePages}</span><button type="button" disabled={page >= invoicePages} onClick={() => setPage(value => value + 1)}>다음</button></div>}</>}
+      {view === 'tax' && <>
+        <div className="granter-list-head"><div><h4>세금계산서 전체</h4><p>공급자·공급받는자 사업자등록번호를 함께 표시합니다.</p></div><label><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="상호·사업자번호 검색"/></label></div>
+        <TaxInvoiceTable rows={pagedRows}/>{pagination}
+      </>}
 
       {view === 'business' && <><div className="granter-list-head"><div><h4>거래처 사업자번호</h4><p>그랜터 거래처 기준정보와 장부 지출을 대조합니다.</p></div><label><input value={query} onChange={event => setQuery(event.target.value)} placeholder="상호·사업자번호 검색"/></label></div><BusinessDirectory contacts={(data.references?.contacts || []).filter(contact => !deferredQuery || `${contact.name} ${contact.registrationNumber}`.toLowerCase().includes(deferredQuery.toLowerCase()))} groups={groups.businessNumbers}/></>}
       <p className="granter-accounting-note">한 거래가 여러 태그를 가지면 태그별 합계는 중복될 수 있습니다. 정산과 연결된 계좌 입금은 그랜터의 장부 포함·제외 상태를 그대로 따릅니다.</p>

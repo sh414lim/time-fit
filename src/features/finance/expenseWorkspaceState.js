@@ -13,7 +13,7 @@ export function expenseReviewStateKey(accountId, organizationId) {
 
 export function normalizeExpenseWorkspaceState(value = {}) {
   return {
-    section: WORKSPACE_SECTIONS.has(value?.section) ? value.section : 'overview',
+    section: WORKSPACE_SECTIONS.has(value?.section) ? value.section : 'hub',
   };
 }
 

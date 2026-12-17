@@ -1,5 +1,7 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { loadFinanceHub } from '../../lib/supabase';
+import { readViewCache, writeViewCache } from '../../lib/viewCache';
+import { readTabView, rememberTabView, webViewKey } from '../../lib/webNavigationState';
 import { buildFinanceSeries, monthRange, normalizeFinanceHubData, summarizeFinanceRows } from './financeHubModel';
 import GranterAnalyticsPanel from './GranterAnalyticsPanel';
 import ProfitOverviewPanel from './ProfitOverviewPanel';
@@ -10,12 +12,16 @@ const won = value => `${Number(value || 0).toLocaleString('ko-KR')}원`;
 const shortWon = value => Number(value || 0) >= 100000000 ? `${(Number(value) / 100000000).toFixed(1)}억` : Number(value || 0) >= 10000 ? `${(Number(value) / 10000).toFixed(0)}만` : Number(value || 0).toLocaleString('ko-KR');
 const evidenceLabel = { complete: '증빙 완료', review: '검토 대기', missing: '미증빙', not_required: '증빙 불필요' };
 
-function csvCell(value) { return `"${String(value ?? '').replaceAll('"', '""')}"`; }
-function downloadRows(rows, month) {
+function csvCell(value) {
+  const text = String(value ?? '');
+  const safe = typeof value === 'string' && /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+  return `"${safe.replaceAll('"', '""')}"`;
+}
+function downloadRows(rows, month, source = '') {
   const header = ['거래일', '유형', '거래처·적요', '자산', '입출금', '카테고리', '증빙', '금액'];
   const body = rows.map(row => [row.date, row.sourceLabel, row.merchant, row.asset, row.direction === 'deposit' ? '입금' : '출금', row.category, evidenceLabel[row.evidence] || row.evidence, row.amount]);
   const blob = new Blob([`\uFEFF${[header, ...body].map(line => line.map(csvCell).join(',')).join('\n')}`], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `timefit-finance-${month}.csv`; anchor.click(); URL.revokeObjectURL(url);
+  const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `timefit-finance-${source}${month}.csv`; anchor.click(); URL.revokeObjectURL(url);
 }
 
 function FlowChart({ daily }) {
@@ -35,33 +41,67 @@ function FlowChart({ daily }) {
 
 function Empty({ children }) { return <div className="finance-hub-empty">{children}</div>; }
 
-export default function FinanceHub({ organizationId, onOpenLedger, onOpenEvidence, onOpenCards }) {
-  const storageKey = `timefit:finance-hub:${organizationId}`;
-  const saved = useMemo(() => { if (typeof window === 'undefined') return {}; try { return JSON.parse(window.sessionStorage.getItem(storageKey) || '{}'); } catch { return {}; } }, [storageKey]);
+export default function FinanceHub({ organizationId, accountId, onOpenLedger, onOpenEvidence, onOpenCards }) {
+  const storageKey = webViewKey(accountId, organizationId, 'finance');
+  const [saved] = useState(() => {
+    try {
+      const value = readTabView(storageKey);
+      if (value) return JSON.parse(value) || {};
+      const previous = JSON.parse(readTabView(`timefit:finance-hub:${organizationId}`) || '{}');
+      return { month: previous?.month, tab: previous?.tab };
+    } catch {
+      return {};
+    }
+  });
   const [tab, setTab] = useState(saved.tab || 'overview');
   const [month, setMonth] = useState(saved.month || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' }).slice(0, 7));
+  const [source, setSource] = useState(saved.source || 'granter');
+  const [overviewVisited, setOverviewVisited] = useState(tab === 'overview');
+  const [granterVisited, setGranterVisited] = useState(false);
   const [query, setQuery] = useState(saved.query || '');
   const [type, setType] = useState(saved.type || '');
   const [category, setCategory] = useState(saved.category || '');
   const [evidence, setEvidence] = useState(saved.evidence || '');
-  const [data, setData] = useState({ expenses: [], cards: [], cardTransactions: [], bankAccounts: [], bankTransactions: [], documents: [] });
-  const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [refreshedAt, setRefreshedAt] = useState('');
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
-  useEffect(() => { window.sessionStorage.setItem(storageKey, JSON.stringify({ tab, month, query, type, category, evidence })); }, [storageKey, tab, month, query, type, category, evidence]);
+  useEffect(() => {
+    rememberTabView(storageKey, JSON.stringify({ tab, month, source, query, type, category, evidence }));
+  }, [storageKey, tab, month, source, query, type, category, evidence]);
   const range = useMemo(() => monthRange(month), [month]);
-  const refresh = async () => {
-    setLoading(true); setError('');
+  const cacheKey = accountId && organizationId ? `finance-hub:${accountId}:${organizationId}:${range.from}:${range.to}` : null;
+  const [request, setRequest] = useState(null);
+  const requestVersion = useRef(0);
+  const snapshot = request?.key === cacheKey ? request : null;
+  const data = snapshot?.data || readViewCache(cacheKey, Date.now(), Infinity);
+  const loading = snapshot?.loading ?? !data;
+  const error = snapshot?.error || '';
+  const refresh = useCallback(async (force = false) => {
+    if (!organizationId) return;
+    const version = ++requestVersion.current;
+    const cached = readViewCache(cacheKey, Date.now(), Infinity);
+    if (cached && !force) {
+      setRequest({ key: cacheKey, data: cached, loading: false });
+      return;
+    }
+    setRequest({ key: cacheKey, data: cached, loading: true });
     try {
       const result = await loadFinanceHub({ organizationId, from: range.from, to: range.to });
-      setData({ expenses: result.expenses || [], cards: result.cards || [], cardTransactions: result.cardTransactions || [], bankAccounts: result.bankAccounts || [], bankTransactions: result.bankTransactions || [], documents: result.documents || [] });
-      if (result.warnings?.length) setError(`${result.warnings.length}개 원천을 불러오지 못했습니다. 표시된 데이터만 먼저 확인할 수 있습니다.`);
-      setRefreshedAt(new Date(result.generatedAt || Date.now()).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));
+      if (version !== requestVersion.current) return;
+      for (const key of result.warnings || []) {
+        if (cached?.[key]) result[key] = cached[key];
+      }
+      if ((result.warnings?.length || 0) < 6) writeViewCache(cacheKey, result);
+      setRequest({ key: cacheKey, data: result, loading: false });
     } catch (nextError) {
-      setError(nextError.message || '재무 통합 데이터를 불러오지 못했습니다.');
-    } finally { setLoading(false); }
-  };
-  useEffect(() => { if (organizationId) refresh(); }, [organizationId, range.from, range.to]);
-  const model = useMemo(() => normalizeFinanceHubData(data), [data]);
+      if (version === requestVersion.current) setRequest({
+        key: cacheKey, data: cached, loading: false, error: nextError.message || '타임핏 거래 내역을 불러오지 못했습니다.',
+      });
+    }
+  }, [cacheKey, organizationId, range.from, range.to]);
+  useEffect(() => {
+    void refresh();
+    return () => { requestVersion.current += 1; };
+  }, [refresh]);
+  const model = useMemo(() => normalizeFinanceHubData(data || {}), [data]);
   const summary = useMemo(() => summarizeFinanceRows(model.rows), [model.rows]);
   const series = useMemo(() => buildFinanceSeries(model.rows), [model.rows]);
   const categories = series.categories;
@@ -69,21 +109,55 @@ export default function FinanceHub({ organizationId, onOpenLedger, onOpenEvidenc
     const haystack = `${row.merchant} ${row.description} ${row.asset} ${row.category} ${row.amount}`.toLowerCase();
     return (!deferredQuery || haystack.includes(deferredQuery)) && (!type || row.type === type) && (!category || row.category === category) && (!evidence || row.evidence === evidence);
   }), [model.rows, deferredQuery, type, category, evidence]);
-  const openTransactions = nextCategory => { if (nextCategory !== undefined) setCategory(nextCategory); setTab('transactions'); };
+  const ledgerTab = ['transactions', 'cards', 'banks'].includes(tab);
+  const granterLedger = ledgerTab && source === 'granter';
+  useEffect(() => {
+    if (tab === 'overview') setOverviewVisited(true);
+    if (tab === 'overview' || granterLedger) setGranterVisited(true);
+  }, [tab, granterLedger]);
+  const openTransactions = nextCategory => {
+    if (nextCategory !== undefined) setCategory(nextCategory);
+    setSource('timefit');
+    setTab('transactions');
+  };
   const evidenceCounts = useMemo(() => model.rows.reduce((result, row) => ({ ...result, [row.evidence]: (result[row.evidence] || 0) + 1 }), {}), [model.rows]);
   const maxCategory = categories[0]?.amount || 1;
   const cardTotals = useMemo(() => model.rows.filter(row => row.type === 'card' && row.direction === 'withdrawal').reduce((map, row) => map.set(row.cardId, (map.get(row.cardId) || 0) + row.amount), new Map()), [model.rows]);
   const bankTotals = useMemo(() => model.rows.filter(row => row.type === 'bank').reduce((map, row) => { const current = map.get(row.bankAccountId) || { withdrawal: 0, deposit: 0 }; current[row.direction] += row.amount; map.set(row.bankAccountId, current); return map; }, new Map()), [model.rows]);
-  return <section className="finance-hub" aria-busy={loading}>
+  const refreshedAt = data?.generatedAt && new Date(data.generatedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
+  const localWarnings = data?.warnings?.length ? `타임핏 원천 ${data.warnings.length}개를 갱신하지 못했습니다.` : '';
+  const exportGranterRows = rows => downloadRows(rows.map(row => ({
+    date: row.date, sourceLabel: row.ticketTypeLabel, merchant: row.content || row.contact,
+    asset: row.asset, direction: row.direction === 'in' ? 'deposit' : 'withdrawal', category: row.category,
+    evidence: '', amount: row.amount,
+  })), month, 'granter-');
+  return <section className="finance-hub" aria-busy={!granterLedger && loading}>
     <header className="finance-hub-header">
-      <div><p>카드·통장·증빙을 한곳에서</p><h2>재무 통합</h2><span className="finance-hub-sync">● {loading ? '최신 데이터를 불러오는 중' : `${refreshedAt || '-'} 동기화 · 카드 ${model.cards.length}개 · 통장 ${model.bankAccounts.length}개`}</span></div>
-      <div className="finance-hub-actions"><label><span className="sr-only">조회 월</span><input type="month" value={month} onChange={event => setMonth(event.target.value)}/></label><button className="outline" type="button" onClick={() => downloadRows(filteredRows, month)} disabled={!filteredRows.length}>↓ 내보내기</button><button className="submit" type="button" onClick={refresh} disabled={loading}>↻ 최신 내역</button></div>
+      <div><p>카드·통장·증빙을 한곳에서</p><h2>재무 통합</h2>{!granterLedger && <span className="finance-hub-sync">타임핏 내역 · {loading ? '조회 중' : refreshedAt ? `${refreshedAt} 조회` : '조회 기록 없음'}</span>}</div>
+      <div className="finance-hub-actions"><label><span className="sr-only">조회 월</span><input type="month" value={month} onChange={event => event.target.value && setMonth(event.target.value)}/></label>
+        {!granterLedger && <><button className="outline" type="button" onClick={() => downloadRows(filteredRows, month)} disabled={!filteredRows.length}>↓ 내보내기</button><button className="submit" type="button" onClick={() => refresh(true)} disabled={loading}>↻ 최신 내역</button></>}
+      </div>
     </header>
-    {error && <div className="finance-hub-warning" role="status">{error}<button onClick={refresh}>다시 시도</button></div>}
+    {!granterLedger && (error || localWarnings) && <div className="finance-hub-warning" role="status">{error || localWarnings}<button onClick={() => refresh(true)}>다시 시도</button></div>}
     <div className="finance-hub-tabs" role="tablist" aria-label="재무 통합 화면">{TABS.map(([id, label]) => <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => setTab(id)}>{label}{id === 'evidence' && summary.missingEvidenceCount > 0 ? <em>{summary.missingEvidenceCount}</em> : null}</button>)}</div>
+    {ledgerTab && <div className="finance-hub-tabs" role="group" aria-label="거래 출처">
+      <button type="button" aria-pressed={source === 'granter'} onClick={() => setSource('granter')}>그랜터 장부</button>
+      <button type="button" aria-pressed={source === 'timefit'} onClick={() => setSource('timefit')}>타임핏 내역</button>
+    </div>}
+    <div className="finance-hub-panel" hidden={tab !== 'overview'}>
+      {(overviewVisited || tab === 'overview') && <ProfitOverviewPanel accountId={accountId} organizationId={organizationId} from={range.from} to={range.to}/>}
+    </div>
+    <div className="finance-hub-panel" hidden={tab !== 'overview' && !granterLedger}>
+      {(granterVisited || tab === 'overview' || granterLedger) && <GranterAnalyticsPanel
+        accountId={accountId}
+        organizationId={organizationId}
+        from={range.from}
+        to={range.to}
+        ledgerTab={granterLedger ? tab : null}
+        onExportRows={exportGranterRows}
+      />}
+    </div>
     {tab === 'overview' && <div className="finance-hub-panel">
-      <ProfitOverviewPanel organizationId={organizationId} from={range.from} to={range.to}/>
-      <GranterAnalyticsPanel organizationId={organizationId} from={range.from} to={range.to}/>
       <div className="finance-hub-local-heading"><div><span>TIMEFIT OPERATIONS</span><h3>타임핏 지출·증빙 운영</h3><p>타임핏에 등록된 지출과 영수증 처리 상태입니다.</p></div></div>
       <div className="finance-hub-kpis">
         <button onClick={() => openTransactions('')}><span>총 지출</span><b>{won(summary.totalExpense)}</b><small>{model.rows.filter(row => row.direction === 'withdrawal').length.toLocaleString('ko-KR')}건</small></button>
@@ -94,11 +168,11 @@ export default function FinanceHub({ organizationId, onOpenLedger, onOpenEvidenc
       <div className="finance-hub-grid main-chart"><article className="finance-hub-box"><div className="finance-hub-box-head"><div><h3>일별 자금 흐름</h3><p>카드·통장·원장 발생 기준</p></div><div className="finance-hub-legend"><span className="expense">지출</span><span className="deposit">입금</span></div></div><FlowChart daily={series.daily}/></article>
       <article className="finance-hub-box"><div className="finance-hub-box-head"><div><h3>카테고리별 지출</h3><p>막대를 누르면 거래가 필터링됩니다</p></div><button onClick={() => openTransactions('')}>전체 보기</button></div>{categories.length ? <div className="finance-hub-bars">{categories.slice(0, 8).map((item, index) => <button key={item.name} onClick={() => openTransactions(item.name)}><span>{item.name}</span><i><em style={{ width: `${item.amount / maxCategory * 100}%`, background: CATEGORY_COLORS[index % CATEGORY_COLORS.length] }}/></i><b>{shortWon(item.amount)}</b></button>)}</div> : <Empty>분류할 지출이 없습니다.</Empty>}</article></div>
       <div className="finance-hub-grid"><article className="finance-hub-box"><div className="finance-hub-box-head"><div><h3>증빙 처리 현황</h3><p>거래별 영수증 연결 상태</p></div><button onClick={() => setTab('evidence')}>미처리 보기</button></div><div className="finance-hub-evidence"><div className="finance-hub-donut" style={{ '--complete': `${model.rows.length ? (evidenceCounts.complete || 0) / model.rows.length * 100 : 0}%` }}><div><b>{summary.missingEvidenceCount}</b><span>미처리</span></div></div><div>{[['complete','증빙 완료'],['review','검토 대기'],['missing','미증빙'],['not_required','증빙 불필요']].map(([id, label]) => <button key={id} onClick={() => { setEvidence(id); setTab('evidence'); }}><span>{label}</span><b>{evidenceCounts[id] || 0}건</b></button>)}</div></div></article>
-      <article className="finance-hub-box"><div className="finance-hub-box-head"><div><h3>확인할 인사이트</h3><p>우선 처리할 재무 업무</p></div></div><div className="finance-hub-insights"><button onClick={() => setTab('evidence')}><i>!</i><span><b>미증빙 거래 {summary.missingEvidenceCount}건</b><small>영수증을 연결하거나 검토 상태를 확인하세요.</small></span><em>보기</em></button><button onClick={() => openTransactions('미분류')}><i>?</i><span><b>미분류 지출 {categories.find(item => item.name === '미분류') ? won(categories.find(item => item.name === '미분류').amount) : '0원'}</b><small>계정과목이 없는 거래를 분류하세요.</small></span><em>보기</em></button><button onClick={() => setTab(model.bankAccounts.length ? 'banks' : 'cards')}><i>↻</i><span><b>연결 자산 {model.cards.length + model.bankAccounts.length}개</b><small>마지막 수집 상태와 거래 누락을 확인하세요.</small></span><em>보기</em></button></div></article></div>
+      <article className="finance-hub-box"><div className="finance-hub-box-head"><div><h3>확인할 인사이트</h3><p>우선 처리할 재무 업무</p></div></div><div className="finance-hub-insights"><button onClick={() => setTab('evidence')}><i>!</i><span><b>미증빙 거래 {summary.missingEvidenceCount}건</b><small>영수증을 연결하거나 검토 상태를 확인하세요.</small></span><em>보기</em></button><button onClick={() => openTransactions('미분류')}><i>?</i><span><b>미분류 지출 {categories.find(item => item.name === '미분류') ? won(categories.find(item => item.name === '미분류').amount) : '0원'}</b><small>계정과목이 없는 거래를 분류하세요.</small></span><em>보기</em></button><button onClick={() => { setSource('timefit'); setTab(model.bankAccounts.length ? 'banks' : 'cards'); }}><i>↻</i><span><b>연결 자산 {model.cards.length + model.bankAccounts.length}개</b><small>마지막 수집 상태와 거래 누락을 확인하세요.</small></span><em>보기</em></button></div></article></div>
     </div>}
-    {tab === 'transactions' && <div className="finance-hub-panel"><div className="finance-hub-search"><label><span className="sr-only">통합 거래 검색</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="거래처, 적요, 카드 끝자리, 금액 검색"/></label><select value={type} onChange={event => setType(event.target.value)} aria-label="거래 유형"><option value="">전체 유형</option><option value="card">법인카드</option><option value="bank">통장</option><option value="expense">직접 지출</option></select><select value={category} onChange={event => setCategory(event.target.value)} aria-label="카테고리"><option value="">전체 카테고리</option>{categories.map(item => <option key={item.name}>{item.name}</option>)}</select><select value={evidence} onChange={event => setEvidence(event.target.value)} aria-label="증빙 상태"><option value="">전체 증빙</option><option value="complete">증빙 완료</option><option value="review">검토 대기</option><option value="missing">미증빙</option><option value="not_required">증빙 불필요</option></select><button className="outline" onClick={() => { setQuery(''); setType(''); setCategory(''); setEvidence(''); }}>초기화</button></div><TransactionTable rows={filteredRows}/></div>}
-    {tab === 'cards' && <div className="finance-hub-panel"><div className="finance-hub-section-head"><div><h3>법인카드</h3><p>카드별 이번 달 사용액과 수집 상태입니다.</p></div><button className="outline" onClick={onOpenCards}>카드 관리 열기</button></div>{model.cards.length ? <div className="finance-hub-assets">{model.cards.map(card => <article key={card.id}><span className="asset-icon card">▰</span><div><b>{card.nickname || card.issuer}</b><span>{card.issuer} •••• {card.last4} · {card.holder?.display_name || '공용'}</span><small>{card.last_synced_at ? `${new Date(card.last_synced_at).toLocaleString('ko-KR')} 수집` : '수집 이력 없음'}</small></div><strong>{won(cardTotals.get(card.id) || 0)}</strong></article>)}</div> : <Empty>연결된 법인카드가 없습니다. 카드 관리에서 Granter 법인카드를 연결해 주세요.</Empty>}<TransactionTable rows={filteredRows.filter(row => row.type === 'card')}/></div>}
-    {tab === 'banks' && <div className="finance-hub-panel"><div className="finance-hub-section-head"><div><h3>사업용 통장</h3><p>계좌별 입출금과 잔액을 한 번에 확인합니다.</p></div></div>{model.bankAccounts.length ? <div className="finance-hub-assets">{model.bankAccounts.map(account => { const totals = bankTotals.get(account.id) || {}; return <article key={account.id}><span className="asset-icon bank">▤</span><div><b>{account.display_name || account.bank_name}</b><span>{account.bank_name} •••• {account.last4}</span><small>입금 {won(totals.deposit)} · 출금 {won(totals.withdrawal)}</small></div><strong>{account.balance == null ? '잔액 미수집' : won(account.balance)}</strong></article>; })}</div> : <Empty>연결된 사업용 통장이 없습니다.</Empty>}<TransactionTable rows={filteredRows.filter(row => row.type === 'bank')}/></div>}
+    {tab === 'transactions' && !granterLedger && <div className="finance-hub-panel"><div className="finance-hub-search"><label><span className="sr-only">통합 거래 검색</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="거래처, 적요, 카드 끝자리, 금액 검색"/></label><select value={type} onChange={event => setType(event.target.value)} aria-label="거래 유형"><option value="">전체 유형</option><option value="card">법인카드</option><option value="bank">통장</option><option value="expense">직접 지출</option></select><select value={category} onChange={event => setCategory(event.target.value)} aria-label="카테고리"><option value="">전체 카테고리</option>{categories.map(item => <option key={item.name}>{item.name}</option>)}</select><select value={evidence} onChange={event => setEvidence(event.target.value)} aria-label="증빙 상태"><option value="">전체 증빙</option><option value="complete">증빙 완료</option><option value="review">검토 대기</option><option value="missing">미증빙</option><option value="not_required">증빙 불필요</option></select><button className="outline" onClick={() => { setQuery(''); setType(''); setCategory(''); setEvidence(''); }}>초기화</button></div><TransactionTable rows={filteredRows}/></div>}
+    {tab === 'cards' && !granterLedger && <div className="finance-hub-panel"><div className="finance-hub-section-head"><div><h3>법인카드</h3><p>카드별 이번 달 사용액과 수집 상태입니다.</p></div><button className="outline" onClick={onOpenCards}>카드 관리 열기</button></div>{model.cards.length ? <div className="finance-hub-assets">{model.cards.map(card => <article key={card.id}><span className="asset-icon card">▰</span><div><b>{card.nickname || card.issuer}</b><span>{card.issuer} •••• {card.last4} · {card.holder?.display_name || '공용'}</span><small>{card.last_synced_at ? `${new Date(card.last_synced_at).toLocaleString('ko-KR')} 수집` : '수집 이력 없음'}</small></div><strong>{won(cardTotals.get(card.id) || 0)}</strong></article>)}</div> : <Empty>연결된 법인카드가 없습니다. 카드 관리에서 Granter 법인카드를 연결해 주세요.</Empty>}<TransactionTable rows={filteredRows.filter(row => row.type === 'card')}/></div>}
+    {tab === 'banks' && !granterLedger && <div className="finance-hub-panel"><div className="finance-hub-section-head"><div><h3>사업용 통장</h3><p>계좌별 입출금과 잔액을 한 번에 확인합니다.</p></div></div>{model.bankAccounts.length ? <div className="finance-hub-assets">{model.bankAccounts.map(account => { const totals = bankTotals.get(account.id) || {}; return <article key={account.id}><span className="asset-icon bank">▤</span><div><b>{account.display_name || account.bank_name}</b><span>{account.bank_name} •••• {account.last4}</span><small>입금 {won(totals.deposit)} · 출금 {won(totals.withdrawal)}</small></div><strong>{account.balance == null ? '잔액 미수집' : won(account.balance)}</strong></article>; })}</div> : <Empty>연결된 사업용 통장이 없습니다.</Empty>}<TransactionTable rows={filteredRows.filter(row => row.type === 'bank')}/></div>}
     {tab === 'evidence' && <div className="finance-hub-panel"><div className="finance-hub-section-head"><div><h3>증빙 매칭</h3><p>거래와 영수증 연결 상태를 확인하고 검토함으로 이동합니다.</p></div><button className="submit" onClick={onOpenEvidence}>증빙 검토 열기</button></div><div className="finance-hub-match-summary"><div><span>증빙 완료</span><b>{evidenceCounts.complete || 0}건</b></div><div><span>검토 대기</span><b>{evidenceCounts.review || 0}건</b></div><div><span>미증빙</span><b>{evidenceCounts.missing || 0}건</b></div><div><span>등록 문서</span><b>{model.documents.length}건</b></div></div><TransactionTable rows={filteredRows.filter(row => row.direction === 'withdrawal' && row.evidence !== 'not_required')}/><button className="finance-hub-ledger-link" onClick={onOpenLedger}>전체 지출 원장에서 상세 원천 확인 →</button></div>}
   </section>;
 }

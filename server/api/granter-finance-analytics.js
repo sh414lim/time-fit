@@ -299,7 +299,8 @@ export function granterAttemptsForScope(scope) {
   return scope === 'period' ? 1 : 2;
 }
 
-export function granterBudgetForScope(scope) {
+export function granterBudgetForScope(scope, { background = false } = {}) {
+  if (scope === 'period' && background) return { budgetMs: 110000, timeoutMs: 15000 };
   return scope === 'period'
     ? { budgetMs: PERIOD_BUDGET_MS, timeoutMs: PERIOD_REQUEST_TIMEOUT_MS }
     : { budgetMs: 110000, timeoutMs: 30000 };
@@ -338,9 +339,9 @@ function earliestAvailableDate({ workspace, assets }) {
   return candidates.sort()[0] || FALLBACK_HISTORY_START;
 }
 
-export async function buildAnalytics({ from, to, scope, onSourceSettled }) {
+export async function buildAnalytics({ from, to, scope, background = false, onSourceSettled }) {
   const attempts = granterAttemptsForScope(scope);
-  const budget = granterBudgetForScope(scope);
+  const budget = granterBudgetForScope(scope, { background });
   const requestPolicy = { deadlineAt: Date.now() + budget.budgetMs, timeoutMs: budget.timeoutMs };
   const [workspaceResult, subscriptionResult, categoriesResult, tagsResult, contactsResult, assetResult] = await settleGranterRequests([
     () => granterRequestWithRetry('/api/public-docs/workspace-profile', undefined, attempts, requestPolicy),
@@ -506,6 +507,7 @@ export default async function handler(req, res) {
   const { organizationId, from, to } = req.query || {};
   const scope = req.query?.scope === 'all' ? 'all' : 'period';
   const forceRefresh = req.query?.refresh === '1';
+  const latestSaved = req.query?.latestSaved === '1';
   if (!DATE_PATTERN.test(from || '') || !DATE_PATTERN.test(to || '') || from > to) return res.status(400).json({ ok: false, error: '조회 기간을 확인해 주세요.' });
   const effectiveTo = scope === 'all' ? todayInSeoul() : to;
   const auth = await authorizeFinance(req, organizationId, { permissionsAny: ['finance.view', 'expense.manage', 'expense.card.manage'] });
@@ -514,18 +516,18 @@ export default async function handler(req, res) {
 
   const cacheKey = `${organizationId}:${scope}:${from}:${effectiveTo}`;
   const cached = cache.get(cacheKey);
-  if (!forceRefresh && cached && Date.now() - cached.createdAt < CACHE_TTL_MS) return res.status(200).json({ ...cached.payload, cached: true });
+  if (!forceRefresh && !latestSaved && cached && Date.now() - cached.createdAt < CACHE_TTL_MS) return res.status(200).json({ ...cached.payload, cached: true });
   if (!forceRefresh) {
     const persisted = await loadLatestGranterAnalytics({ organizationId, scope, from, to: effectiveTo }).catch(() => null);
     if (persisted) {
       cache.set(cacheKey, { createdAt: Date.now(), payload: persisted });
       return res.status(200).json(persisted);
     }
-    const activeSyncRun = await loadActiveGranterSyncRun({ organizationId, scope, to: effectiveTo }).catch(() => null);
+    const activeSyncRun = await loadActiveGranterSyncRun({ organizationId, scope, from, to: effectiveTo }).catch(() => null);
     return res.status(200).json({ ok: true, configured: true, syncRequired: true, activeSyncRun, scope, range: { from, to: effectiveTo } });
   }
   if (scope === 'all') {
-    const activeSyncRun = await loadActiveGranterSyncRun({ organizationId, scope, to: effectiveTo }).catch(() => null);
+    const activeSyncRun = await loadActiveGranterSyncRun({ organizationId, scope, from, to: effectiveTo }).catch(() => null);
     return res.status(200).json({ ok: true, configured: true, syncRequired: true, activeSyncRun, scope, range: { from, to: effectiveTo } });
   }
   try {
