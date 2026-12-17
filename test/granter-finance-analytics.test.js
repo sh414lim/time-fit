@@ -10,7 +10,7 @@ import {
   summarizeGranterFinanceRows,
   todayInSeoul,
 } from '../server/api/granter-finance-analytics.js';
-import { filterGranterRows, formatBusinessNumber, summarizeFilteredGranterRows } from '../src/features/finance/granterAnalyticsModel.js';
+import { filterGranterRows, formatBusinessNumber, preservesGranterSources, summarizeFilteredGranterRows } from '../src/features/finance/granterAnalyticsModel.js';
 
 const assets = new Map([['21750', { id: 21750, assetType: 'BANK_ACCOUNT', name: '국민은행 3843' }]]);
 const contacts = new Map([['11', { id: 11, companyName: '식자재상사', registrationNumber: '123-45-67890' }]]);
@@ -103,8 +103,20 @@ test('current-month requests avoid retry storms and transient partial responses 
   assert.equal(granterAttemptsForScope('period'), 1);
   assert.equal(granterAttemptsForScope('all'), 2);
   assert.deepEqual(granterBudgetForScope('period'), { budgetMs: 26000, timeoutMs: 8000 });
+  assert.deepEqual(granterBudgetForScope('period', { background: true }), { budgetMs: 110000, timeoutMs: 15000 });
   assert.deepEqual(granterBudgetForScope('all'), { budgetMs: 110000, timeoutMs: 30000 });
   assert.equal(granterPayloadCacheable({ sourceStatus: [{ status: 'loaded', statusCode: null }] }), true);
   assert.equal(granterPayloadCacheable({ sourceStatus: [{ status: 'failed', statusCode: 429 }] }), false);
   assert.equal(granterPayloadCacheable({ sourceStatus: [{ status: 'failed', statusCode: 503 }] }), false);
+});
+
+test('a partial refresh cannot remove a previously loaded transaction source', () => {
+  const bank = { ticketType: 'BANK_TRANSACTION_TICKET', status: 'loaded', count: 296 };
+  const previous = { sourceStatus: [bank] };
+  assert.equal(preservesGranterSources(previous, {
+    partial: true, sourceStatus: [{ ...bank, status: 'failed', count: 0 }],
+  }), false);
+  assert.equal(preservesGranterSources(previous, {
+    partial: true, sourceStatus: [bank, { ticketType: 'TAX_INVOICE_TICKET', status: 'failed', count: 0 }],
+  }), true);
 });

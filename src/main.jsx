@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { openPayrollPrintView } from './payrollPdf';
@@ -15,6 +15,7 @@ import { OperationsHome, WeeklyFeedback, AttendanceIssueList, CardReviewList } f
 import { correctAttendance } from './features/operations/operationsApi';
 import { attendanceIssues, payrollAttendanceRange, staffTodayStatus } from '../shared/operations.js';
 import { invalidateViewCache, readViewCache, writeViewCache } from './lib/viewCache';
+import { authContextEvent, readTabDate, readTabView, rememberTabView, webViewKey } from './lib/webNavigationState';
 import { receiptRequestFailure, receiptRequestFeedback } from './lib/receipt-processing-status.js';
 import { groupStaffByPayType, groupStaffByPayTypeAndWorkArea } from './lib/staffGrouping';
 import { EMPLOYEE_ATTENDANCE_ACTIONS, attendanceActionForEmployee, attendanceActionLabel } from './lib/employeeAttendanceState';
@@ -28,6 +29,7 @@ import ExpenseExceptionInbox from './features/finance/ExpenseExceptionInbox';
 import EmployeeReceiptSubmission from './features/finance/EmployeeReceiptSubmission';
 import ExpenseReminderSettings from './features/finance/ExpenseReminderSettings';
 import ExpenseLedger from './features/finance/ExpenseLedger';
+import { expenseWorkspaceStateKey, normalizeExpenseWorkspaceState, readExpenseUiState, writeExpenseUiState } from './features/finance/expenseWorkspaceState';
 import ManualExpenseForm from './features/finance/ManualExpenseForm';
 import DailyWorkerTablet from './features/attendance/DailyWorkerTablet';
 import { prepareReceiptFiles } from './features/finance/receiptQuality';
@@ -3215,31 +3217,39 @@ function AttendanceQrDisplay({ organizationId, organizationName, onClose }) {
   return <section className="attendance-qr-panel attendance-qr-print" aria-live="polite"><header><div><span>ATT-02 · 고정 업장 QR</span><h2>{organizationName||'현재 업장'} 출퇴근 QR</h2></div><button className="qr-screen-only" type="button" onClick={onClose} aria-label="QR 표시 닫기">×</button></header>{payload?<div className="attendance-qr-body"><div className="attendance-qr-image">{image?<img src={image} alt={`${organizationName||'현재 업장'} 출퇴근 QR`}/>:<span className="attendance-qr-loading">QR 생성 중…</span>}</div><div className="attendance-qr-copy"><strong>인쇄하거나 매장 태블릿에 표시하세요</strong><p>업장에 한 번 발급된 QR을 계속 사용합니다. 자동 갱신되거나 재발급되지 않으며, 로그인한 직원의 업장 소속은 스캔할 때마다 서버에서 확인됩니다.</p><code>영구 고정 QR · 최초 발급 {new Date(payload.createdAt).toLocaleDateString('ko-KR')}</code><div className="attendance-qr-actions qr-screen-only"><button className="outline" type="button" onClick={()=>window.print()}>인쇄하기</button><button className="outline" type="button" onClick={download}>PNG 저장</button></div></div></div>:<p className="attendance-qr-loading">업장 고정 QR을 준비하고 있어요.</p>}{error&&<p className="attendance-qr-error" role="alert">{error}</p>}<p className="qr-print-caption">직원은 TimeFit 앱에 로그인한 뒤 QR 메뉴에서 스캔해 주세요.</p></section>;
 }
 
-function Attendance({ employees, checkedIn, setCheckedIn, onSelect, onRefresh, canRecordOwnAttendance = false, organizationId, organizationName, canManageQr = true }) {
+function Attendance({ employees, checkedIn, setCheckedIn, onSelect, onRefresh, canRecordOwnAttendance = false, accountId, organizationId, organizationName, canManageQr = true, isActive = true }) {
   const currentDateKey = useCurrentKoreanDateKey();
   const attendanceOrganizationId = organizationId || employees[0]?.organizationId;
-  const [selectedDate, setSelectedDate] = useState(currentDateKey);
+  const dateStorageKey = webViewKey(accountId, organizationId, 'attendance-date');
+  const [selectedDate, setSelectedDate] = useState(() => readTabDate(dateStorageKey) || currentDateKey);
   const [filter, setFilter] = useState('전체');
   const [showQr,setShowQr]=useState(false);
   const [refreshing,setRefreshing]=useState(false);
   const refreshRef=useRef(onRefresh);
   const refreshInFlightRef=useRef(false);
+  const lastAttendanceRefresh = useRef(0);
   useEffect(()=>{refreshRef.current=onRefresh;},[onRefresh]);
-  const refreshAttendance=useCallback(async()=>{
+  const refreshAttendance=useCallback(async({ quiet = false } = {})=>{
     if(refreshInFlightRef.current||!refreshRef.current)return;
+    lastAttendanceRefresh.current = Date.now();
     refreshInFlightRef.current=true;setRefreshing(true);
-    try{await refreshRef.current();}catch{/* App에서 오류 안내를 처리한다. */}
+    try{await refreshRef.current({ quiet });}catch{/* App에서 오류 안내를 처리한다. */}
     finally{refreshInFlightRef.current=false;setRefreshing(false);}
   },[]);
   useEffect(()=>{
-    const refreshWhenVisible=()=>{if(document.visibilityState==='visible')void refreshAttendance();};
-    void refreshAttendance();
+    if (!isActive) return;
+    const refreshWhenVisible=()=>{
+      if (document.visibilityState === 'visible' && Date.now() - lastAttendanceRefresh.current >= 15000)
+        void refreshAttendance({ quiet: true });
+    };
+    refreshWhenVisible();
     const timer=window.setInterval(refreshWhenVisible,15000);
     window.addEventListener('focus',refreshWhenVisible);
     document.addEventListener('visibilitychange',refreshWhenVisible);
     return()=>{window.clearInterval(timer);window.removeEventListener('focus',refreshWhenVisible);document.removeEventListener('visibilitychange',refreshWhenVisible);};
-  },[refreshAttendance]);
+  },[isActive, refreshAttendance]);
   useEffect(() => { setSelectedDate(current => current || currentDateKey); }, [currentDateKey]);
+  useEffect(() => { rememberTabView(dateStorageKey, selectedDate); }, [dateStorageKey, selectedDate]);
 
   const moveDate = offset => {
     const next = dateFromKey(selectedDate); next.setDate(next.getDate() + offset);
@@ -3609,15 +3619,31 @@ function Schedule({
   canManage = false,
   initialDate,
   axWorkplaceName,
+  accountId,
+  organizationId,
 }) {
   const fromAx = Boolean(axWorkplaceName);
-  const days = weekDaysFor(initialDate || todayKey);
-  const [monthKey, setMonthKey] = useState(
-    (initialDate || todayKey).slice(0, 7),
-  );
+  const savedDateKey = webViewKey(accountId, organizationId, 'schedule-date');
+  const savedViewKey = webViewKey(accountId, organizationId, 'schedule-view');
+  const [selectedDate, setSelectedDate] = useState(() => initialDate || readTabDate(savedDateKey) || todayKey);
+  const [viewMode, setViewMode] = useState(() => {
+    const previous = readTabView(savedViewKey);
+    return !initialDate && ['week', 'month'].includes(previous) ? previous : 'day';
+  });
+  const days = weekDaysFor(selectedDate);
+  const [monthKey, setMonthKey] = useState(selectedDate.slice(0, 7));
   const monthCells = monthDaysFor(monthKey);
-  const [selectedDate, setSelectedDate] = useState(initialDate || todayKey);
-  const [viewMode, setViewMode] = useState("day");
+  useEffect(() => {
+    if (!initialDate) return;
+    setSelectedDate(initialDate);
+    setMonthKey(initialDate.slice(0, 7));
+    setViewMode("day");
+  }, [initialDate]);
+  useEffect(() => {
+    if (fromAx) return;
+    rememberTabView(savedDateKey, selectedDate);
+    rememberTabView(savedViewKey, viewMode);
+  }, [fromAx, savedDateKey, savedViewKey, selectedDate, viewMode]);
   const selectedIndex = days.findIndex((day) => day.id === selectedDate);
   const shifts = scheduleByDate[selectedDate] || [];
   const [rangeFrom, setRangeFrom] = useState(`${todayKey.slice(0, 7)}-01`);
@@ -4956,7 +4982,13 @@ function Payroll({
   organizationName,
   accountId,
 }) {
-  const [month, setMonth] = useState(initialMonth || todayKey.slice(0, 7));
+  const monthStorageKey = webViewKey(accountId, organizationId, 'payroll-month');
+  const [month, setMonth] = useState(() => {
+    const remembered = readTabView(monthStorageKey);
+    return initialMonth || (/^\d{4}-(0[1-9]|1[0-2])$/.test(remembered || '') ? remembered : todayKey.slice(0, 7));
+  });
+  useEffect(() => { if (initialMonth) setMonth(initialMonth); }, [initialMonth]);
+  useEffect(() => { if (month) rememberTabView(monthStorageKey, month); }, [monthStorageKey, month]);
   const cacheKey =
     accountId && organizationId
       ? `payroll:${accountId}:${organizationId}:${month}`
@@ -5935,7 +5967,9 @@ function ExpenseWorkspace({
   canReview = false,
   canUpload = false,
 }) {
-  const initialSection = navigationContext?.cardReview ? "cards" : "hub";
+  const sectionStorageKey = expenseWorkspaceStateKey(accountId, organizationId);
+  const [initialSection] = useState(() => navigationContext?.cardReview ? "cards" :
+    readExpenseUiState(sectionStorageKey, normalizeExpenseWorkspaceState).section);
   const [section, setSection] = useState(initialSection);
   const [showReceiptUpload, setShowReceiptUpload] = useState(false);
   const [receiptRevision, setReceiptRevision] = useState(0);
@@ -5947,6 +5981,9 @@ function ExpenseWorkspace({
   useEffect(() => {
     if (navigationContext?.cardReview) selectSection("cards");
   }, [navigationContext?.cardReview, navigationContext?.month]);
+  useEffect(() => {
+    writeExpenseUiState(sectionStorageKey, { section }, normalizeExpenseWorkspaceState);
+  }, [sectionStorageKey, section]);
   const fromException = (item) => {
     if (item.target === "receipts") {
       selectSection("evidence");
@@ -6045,6 +6082,7 @@ function ExpenseWorkspace({
                 <FinanceHub
                   key={organizationId}
                   organizationId={organizationId}
+                  accountId={accountId}
                   onOpenLedger={() => selectSection("ledger")}
                   onOpenEvidence={() => selectSection("evidence")}
                   onOpenCards={() => selectSection("cards")}
@@ -8103,8 +8141,7 @@ function StaffProfileActionsLegacyV2({ profile, onRefresh }) {
         monthlySalary: Number(data.get("monthlySalary")) || null,
         joinedOn: data.get("joinedOn"),
       });
-      if (onRefresh) await onRefresh();
-      else window.location.reload();
+      await onRefresh?.();
       setModal("");
       setMessage("직원 개인정보를 저장했어요.");
     } catch (error) {
@@ -8129,8 +8166,7 @@ function StaffProfileActionsLegacyV2({ profile, onRefresh }) {
         amount: Number(data.get("amount")),
         reason: data.get("reason"),
       });
-      if (onRefresh) await onRefresh();
-      else window.location.reload();
+      await onRefresh?.();
       setModal("");
       setMessage(`연차 ${data.get("amount")}일을 추가 부여했어요.`);
     } catch (error) {
@@ -9407,6 +9443,44 @@ function AccountModeSwitch({ mode, onChange, className = "" }) {
   );
 }
 
+const EMPTY_AUTH_CONTEXT = { session: null, profile: null, membership: null, invitation: null };
+const EMPTY_SCREEN_CONTEXT = {};
+const AUTH_CONTEXT_RECHECK_MS = 60_000;
+const MANAGER_SCREEN_PERMISSIONS = {
+  dashboard: "dashboard.view",
+  attendance: "attendance.view",
+  shortTerm: "attendance.view",
+  schedule: "schedule.view",
+  leave: "leave.view",
+  payroll: "payroll.view",
+  sales: "sales.view",
+  settings: "settings.manage",
+};
+
+function canViewFinanceWorkspace(context) {
+  return Boolean(context.isOrganizationOwner || context.managementAccount?.permissions?.some(
+    (code) => ["finance.view", "expense.manage", "expense.receipt.review", "expense.card.manage", "expense.closeout.manage", "expense.export"].includes(code),
+  ));
+}
+
+function availableManagerScreens(context) {
+  const permissions = context.managementAccount?.permissions || [];
+  return nav.filter(([id]) => {
+    if (id === "costing") return canSeeCostingNavigation(context);
+    if (!context.managementAccount) return true;
+    if (id === "documents") return canViewFinanceWorkspace(context);
+    if (id === "employees") return permissions.includes("employee.view") || permissions.includes("employee.manage");
+    return MANAGER_SCREEN_PERMISSIONS[id] && permissions.includes(MANAGER_SCREEN_PERMISSIONS[id]);
+  });
+}
+
+function initialScreenFor(context, mode) {
+  const key = webViewKey(context.session?.user?.id, context.membership?.organization_id, `screen:${mode}`);
+  const previous = readTabView(key);
+  const menu = mode === "manager" ? availableManagerScreens(context) : employeeNav;
+  return menu.some(([id]) => id === previous) ? previous : (menu[0]?.[0] || "dashboard");
+}
+
 function App() {
   useEffect(() => {
     document
@@ -9423,7 +9497,7 @@ function App() {
     document.addEventListener("input", onMoneyInput, true);
     return () => document.removeEventListener("input", onMoneyInput, true);
   }, []);
-  const [navigationContext, setNavigationContext] = useState({});
+  const [navigationContexts, setNavigationContexts] = useState({});
   const [accountMode, setMode] = useState("manager");
   const [activePage, setActive] = useState("dashboard");
   const [axScheduleLink, setAxScheduleLink] = useState(() =>
@@ -9434,6 +9508,7 @@ function App() {
     employee: ["employeeHome"],
   });
   const visitedScreenScopeRef = useRef("");
+  const screenScrollPositions = useRef({});
   const [employees, setEmployees] = useState(supabase ? [] : defaultEmployees);
   const [schedules, setSchedules] = useState(
     supabase ? {} : initialScheduleByDate,
@@ -9454,27 +9529,27 @@ function App() {
   const [checkedIn, setCheckedIn] = usePersistedState("checked-in", false);
   const [employeeAttendanceOverride, setEmployeeAttendanceOverride] = useState(null);
   const [toast, setToast] = useState("");
-  const [authContext, setAuthContext] = useState({
-    session: null,
-    profile: null,
-    membership: null,
-    invitation: null,
-  });
+  const [authContext, setAuthContext] = useState(EMPTY_AUTH_CONTEXT);
   const [authLoading, setAuthLoading] = useState(Boolean(supabase));
   const showAxSchedule = mayOpenAxSchedule(axScheduleLink, authContext);
   const mode = showAxSchedule ? "manager" : accountMode;
   const active = showAxSchedule ? "schedule" : activePage;
   const [authStalled, setAuthStalled] = useState(false);
   const [workforceLoading, setWorkforceLoading] = useState(false);
+  const [workforceReady, setWorkforceReady] = useState(false);
   const [workforceError, setWorkforceError] = useState("");
   const [authError, setAuthError] = useState("");
   const [employeeSaving, setEmployeeSaving] = useState(false);
   const activeOrganizationRef = useRef(null);
   const activeAccountRef = useRef(null);
-  const authResolvedRef = useRef(!supabase);
   const authGenerationRef = useRef(0);
+  const retryAuthRef = useRef(null);
   const clearWorkforceState = () => {
-    setNavigationContext({});
+    setNavigationContexts({});
+    screenScrollPositions.current = {};
+    setWorkforceReady(false);
+    setWorkforceError("");
+    setOrganizationSettings(DEFAULT_LEAVE_POLICY);
     setEmployees([]);
     setSchedules({});
     setLeaveRequests([]);
@@ -9482,6 +9557,14 @@ function App() {
     setSelectedLeave(null);
     setModal(null);
     setEmployeeAttendanceOverride(null);
+  };
+  const clearAccount = () => {
+    clearWorkforceState();
+    invalidateViewCache();
+    activeOrganizationRef.current = null;
+    activeAccountRef.current = null;
+    setAuthContext(EMPTY_AUTH_CONTEXT);
+    setWorkforceLoading(false);
   };
   // Preserve the last successful response in this browser tab. Returning to a
   // page or refreshing its token must not briefly replace real data with zeros.
@@ -9528,15 +9611,32 @@ function App() {
       return;
     }
     let activeEffect = true;
-    const authStallTimer = window.setTimeout(() => {
-      if (activeEffect && !authResolvedRef.current) {
-        setAuthStalled(true);
-        setAuthLoading(false);
+    let authStallTimer;
+    let signInTimer;
+    let pendingUserId;
+    let inFlightGeneration;
+    let lastContextRefreshAt = 0;
+    const loadAuth = async ({ blocking = false, generation = ++authGenerationRef.current } = {}) => {
+      const isCurrent = () => activeEffect && generation === authGenerationRef.current;
+      if (!isCurrent()) return;
+      lastContextRefreshAt = Date.now();
+      inFlightGeneration = generation;
+      if (blocking) {
+        setAuthLoading(true);
+        setAuthStalled(false);
+        window.clearTimeout(authStallTimer);
+        authStallTimer = window.setTimeout(() => {
+          if (isCurrent()) setAuthStalled(true);
+        }, 12000);
       }
-    }, 12000);
-    const loadAuth = async (generation = ++authGenerationRef.current) => {
       try {
         let context = await getAuthContext();
+        if (!isCurrent()) return;
+        if (!context.session) {
+          clearAccount();
+          setAuthStalled(false);
+          return;
+        }
         let accountRole = context.managementAccount
           ? "manager"
           : context.profile?.role || context.session?.user.user_metadata?.role;
@@ -9552,31 +9652,22 @@ function App() {
             ? "manager"
             : context.profile?.role || accountRole;
         }
-        if (!activeEffect || generation !== authGenerationRef.current) return;
-        const nextOrganizationId = context.membership?.organization_id || null; // Membership can arrive after the first session callback. It is still the same
-        // account, so it must refresh data without sending the user back to Home.
-        const nextAccountKey = context.session
-          ? `${context.session.user.id}:${accountRole || ""}`
-          : null;
-        const isNewAccountContext = activeAccountRef.current !== nextAccountKey;
+        if (!isCurrent()) return;
+        const nextOrganizationId = context.membership?.organization_id || null;
+        const nextUserId = context.session.user.id;
+        const isNewAccountContext = activeAccountRef.current !== nextUserId;
         const previousOrganizationId = activeOrganizationRef.current;
-        const organizationChanged =
-          previousOrganizationId !== nextOrganizationId;
-        if (organizationChanged) {
-          const isAccountOrBusinessSwitch = Boolean(
-            activeAccountRef.current &&
-              (isNewAccountContext ||
-                (previousOrganizationId &&
-                  previousOrganizationId !== nextOrganizationId)),
-          );
+        const organizationChanged = previousOrganizationId !== nextOrganizationId;
+        if (isNewAccountContext || organizationChanged) {
+          if (activeAccountRef.current) clearWorkforceState();
           activeOrganizationRef.current = nextOrganizationId;
           const restored = restoreWorkforceSnapshot(context);
-          if (isAccountOrBusinessSwitch && !restored) clearWorkforceState();
+          setWorkforceReady(restored);
           setWorkforceLoading(Boolean(nextOrganizationId && (
             !restored || mayOpenAxSchedule(parseAxScheduleLink(window.location.search), context)
           )));
         }
-        activeAccountRef.current = nextAccountKey;
+        activeAccountRef.current = nextUserId;
         setAuthStalled(false);
         setAuthError("");
         setAuthContext(context);
@@ -9596,84 +9687,68 @@ function App() {
               : "employee";
           if (isLinkedEmployeeManager) setMode(nextMode);
           else setMode(accountRole === "manager" ? "manager" : "employee");
-          if (isNewAccountContext)
-            setActive(nextMode === "manager" ? "dashboard" : "employeeHome");
+          if (isNewAccountContext || (organizationChanged && previousOrganizationId))
+            setActive(initialScreenFor(context, nextMode));
         }
       } catch (error) {
-        if (activeEffect && generation === authGenerationRef.current) {
+        if (isCurrent()) {
           // A transient Edge Function failure during a background refresh must not
           // erase the dashboard or return the user to an empty default state.
           if (isAuthSessionError(error)) {
-            clearWorkforceState();
-            activeOrganizationRef.current = null;
-            activeAccountRef.current = null;
-            setAuthContext({
-              session: null,
-              profile: null,
-              membership: null,
-              invitation: null,
-            });
+            clearAccount();
             setAuthError("로그인 세션이 만료됐어요. 다시 로그인해 주세요.");
           } else if (!activeAccountRef.current) {
-            clearWorkforceState();
             setAuthError(error.message || "계정 정보를 불러오지 못했습니다.");
-            setToast(error.message || "계정 정보를 불러오지 못했습니다.");
+            setAuthStalled(true);
           }
-          setWorkforceLoading(false);
         }
       } finally {
-        if (activeEffect && generation === authGenerationRef.current) {
-          authResolvedRef.current = true;
+        if (isCurrent()) {
+          inFlightGeneration = null;
+          pendingUserId = null;
+          window.clearTimeout(authStallTimer);
           setAuthLoading(false);
         }
       }
     };
-    loadAuth();
-    let lastContextRefreshAt = 0;
+    retryAuthRef.current = (blocking = true) => loadAuth({ blocking });
+    void loadAuth({ blocking: true });
     const refreshManagementContext = () => {
-      if (document.visibilityState === "hidden") return;
-      const now = Date.now();
-      if (now - lastContextRefreshAt < 3000) return;
-      lastContextRefreshAt = now;
-      loadAuth();
+      if (document.visibilityState === "hidden" || !activeAccountRef.current || pendingUserId) return;
+      if (inFlightGeneration === authGenerationRef.current ||
+          Date.now() - lastContextRefreshAt < AUTH_CONTEXT_RECHECK_MS) return;
+      void loadAuth();
     };
     window.addEventListener("focus", refreshManagementContext);
     document.addEventListener("visibilitychange", refreshManagementContext);
-    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
-      // Token refreshes are handled by Supabase internally. Resolving the
-      // application context for each one made unnecessary Edge Function calls.
-      // `INITIAL_SESSION` is already handled by the explicit loadAuth() above.
-      // Re-running it (and USER_UPDATED) during navigation created overlapping
-      // context/workforce requests and left the dashboard in a loading state.
-      if (!["SIGNED_IN", "SIGNED_OUT"].includes(event)) return;
-      if (event === "SIGNED_OUT") {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      // Supabase can emit SIGNED_IN when an existing session regains focus.
+      const userId = session?.user?.id;
+      const action = authContextEvent(event, userId, pendingUserId || activeAccountRef.current);
+      if (action === "sign-out") {
         authGenerationRef.current += 1;
-        clearWorkforceState();
-        activeOrganizationRef.current = null;
-        activeAccountRef.current = null;
-        authResolvedRef.current = true;
+        pendingUserId = null;
+        window.clearTimeout(signInTimer);
+        window.clearTimeout(authStallTimer);
+        clearAccount();
         setAuthStalled(false);
         setAuthLoading(false);
-        setWorkforceLoading(false);
-        setAuthContext({
-          session: null,
-          profile: null,
-          membership: null,
-          invitation: null,
-        });
         return;
       }
-      // Always resolve a new sign-in, but discard responses from any older
-      // auth cycle. This makes logout → immediate login deterministic.
-      if (event === "SIGNED_IN") {
-        authResolvedRef.current = false;
+      if (action === "sign-in") {
+        pendingUserId = userId;
+        if (activeAccountRef.current) clearAccount();
+        setAuthStalled(false);
         setAuthLoading(true);
         const generation = ++authGenerationRef.current;
-        window.setTimeout(() => loadAuth(generation), 0);
+        window.clearTimeout(signInTimer);
+        signInTimer = window.setTimeout(() => void loadAuth({ blocking: true, generation }), 0);
       }
     });
     return () => {
       activeEffect = false;
+      retryAuthRef.current = null;
+      window.clearTimeout(signInTimer);
       window.clearTimeout(authStallTimer);
       window.removeEventListener("focus", refreshManagementContext);
       document.removeEventListener(
@@ -9685,10 +9760,12 @@ function App() {
   }, []);
   const refreshWorkforce = async (
     context = authContext,
-    { background = false } = {},
+    { background = false, quiet = false } = {},
   ) => {
     const organizationId = context.membership?.organization_id;
-    if (!supabase || !organizationId) return;
+    const userId = context.session?.user?.id;
+    const isCurrent = () => activeOrganizationRef.current === organizationId && activeAccountRef.current === userId;
+    if (!supabase || !organizationId || !isCurrent()) return;
     // A settings save must not replace the current page with the global loader.
     // Keep the displayed snapshot interactive while fresh data is merged in.
     if (!background) setWorkforceLoading(true);
@@ -9712,10 +9789,7 @@ function App() {
       }
       if (!data)
         throw lastError || new Error("업무 데이터를 불러오지 못했습니다.");
-      if (activeOrganizationRef.current !== organizationId) {
-        if (!background) setWorkforceLoading(false);
-        return;
-      }
+      if (!isCurrent()) return;
       const todayAttendance = Object.fromEntries(
         data.attendance
           .filter(
@@ -9879,6 +9953,7 @@ function App() {
         ...(data.settings || {}),
       };
       setWorkforceError("");
+      setWorkforceReady(true);
       setOrganizationSettings(nextOrganizationSettings);
       setEmployees(enrichedStaff);
       setSchedules(remoteSchedules);
@@ -9905,24 +9980,26 @@ function App() {
         /* storage is an optional UX cache */
       }
     } catch (error) {
-      if (activeOrganizationRef.current === organizationId) {
+      if (isCurrent() && !quiet) {
         setWorkforceError("업무 데이터를 불러오지 못했어요.");
         setToast(error.message || "업무 데이터를 불러오지 못했습니다.");
       }
       throw error;
     } finally {
-      if (activeOrganizationRef.current === organizationId && !background)
+      if (isCurrent() && !background)
         setWorkforceLoading(false);
     }
   };
-  const refreshWorkforceInPlace = () => {
-    invalidateViewCache(
-      `payroll:${authContext.session?.user?.id}:${authContext.membership?.organization_id}:`,
-    );
-    invalidateViewCache(
-      `operations:${authContext.session?.user?.id}:${authContext.membership?.organization_id}:`,
-    );
-    return refreshWorkforce(authContext, { background: true });
+  const refreshWorkforceInPlace = ({ quiet = false } = {}) => {
+    if (!quiet) {
+      invalidateViewCache(
+        `payroll:${authContext.session?.user?.id}:${authContext.membership?.organization_id}:`,
+      );
+      invalidateViewCache(
+        `operations:${authContext.session?.user?.id}:${authContext.membership?.organization_id}:`,
+      );
+    }
+    return refreshWorkforce(authContext, { background: true, quiet });
   };
   const revalidateManagementPermission = async (permission) => {
     if (!supabase) return authContext;
@@ -9958,7 +10035,7 @@ function App() {
       refreshWorkforce().catch((error) =>
         setToast(error.message || "업무 데이터를 불러오지 못했습니다."),
       );
-  }, [authContext.membership?.organization_id, showAxSchedule]);
+  }, [authContext.session?.user?.id, authContext.membership?.organization_id, showAxSchedule]);
   const leaveAxSchedule = () => {
     if (!axScheduleLink) return;
     const url = new URL(window.location.href);
@@ -9966,11 +10043,22 @@ function App() {
     window.history.replaceState(window.history.state, "", url);
     setAxScheduleLink(null);
   };
-  const navigateManager = (id, context = {}) => {
-    leaveAxSchedule();
-    setNavigationContext(context);
+  const visitScreen = (id) => {
+    if (active === id && !showAxSchedule) return;
+    screenScrollPositions.current[`${mode}:${active}`] = window.scrollY;
     setActive(id);
-    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  useLayoutEffect(() => {
+    window.scrollTo({ top: screenScrollPositions.current[`${mode}:${active}`] || 0, behavior: "instant" });
+  }, [mode, active]);
+  const navigateManager = (id, context) => {
+    leaveAxSchedule();
+    if (context) {
+      setNavigationContexts((current) => ({ ...current, [id]: context }));
+      delete screenScrollPositions.current[`manager:${id}`];
+      if (active === id) window.scrollTo({ top: 0, behavior: "instant" });
+    }
+    visitScreen(id);
   };
   const openEmployeeDetail = (employee) => {
     if (!employee) return;
@@ -10082,23 +10170,13 @@ function App() {
     authContext.isOrganizationOwner ||
       authContext.managementAccount?.permissions?.includes("sales.sync"),
   );
-  const canViewFinance = Boolean(
-    authContext.isOrganizationOwner ||
-      authContext.managementAccount?.permissions?.some((code) =>
-        [
-          "finance.view",
-          "expense.manage",
-          "expense.receipt.review",
-          "expense.card.manage",
-          "expense.closeout.manage",
-          "expense.export",
-        ].includes(code),
-      ),
-  );
+  const canViewFinance = canViewFinanceWorkspace(authContext);
   const canUploadReceipts = Boolean(
     authContext.isOrganizationOwner ||
       authContext.managementAccount?.permissions?.includes("expense.manage"),
   );
+  const attendanceContext = navigationContexts.attendance || EMPTY_SCREEN_CONTEXT;
+  const scheduleContext = navigationContexts.schedule || EMPTY_SCREEN_CONTEXT;
   const managerContent = {
     dashboard: (
       <Dashboard
@@ -10134,20 +10212,20 @@ function App() {
         )}
       />
     ),
-    attendance: navigationContext.issueType ? (
+    attendance: attendanceContext.issueType ? (
       <AttendanceIssueList
         key={authContext.membership?.organization_id}
         employees={employees}
         leaves={leaveRequests}
         organizationId={authContext.membership?.organization_id}
-        context={navigationContext}
+        context={attendanceContext}
         canCorrect={canCorrectAttendance}
         onRefresh={refreshWorkforceInPlace}
         onBack={() =>
-          navigationContext.returnTo
+          attendanceContext.returnTo
             ? navigateManager(
-                navigationContext.returnTo.id,
-                navigationContext.returnTo.context,
+                attendanceContext.returnTo.id,
+                attendanceContext.returnTo.context,
               )
             : navigateManager("dashboard")
         }
@@ -10156,7 +10234,7 @@ function App() {
             date: issue.date,
             returnTo: {
               id: "attendance",
-              context: { ...navigationContext, ...listState },
+              context: { ...attendanceContext, ...listState },
             },
           })
         }
@@ -10168,6 +10246,8 @@ function App() {
         setCheckedIn={setCheckedIn}
         onSelect={openEmployeeDetail}
         onRefresh={refreshWorkforceInPlace}
+        isActive={mode === "manager" && active === "attendance"}
+        accountId={authContext.session?.user?.id}
         organizationId={authContext.membership?.organization_id}
         organizationName={
           authContext.membership?.timefit_user_organizations?.name
@@ -10190,13 +10270,13 @@ function App() {
     ),
     schedule: (
       <>
-        {navigationContext.returnTo && (
+        {scheduleContext.returnTo && (
           <button
             className="ops-back"
             onClick={() =>
               navigateManager(
-                navigationContext.returnTo.id,
-                navigationContext.returnTo.context,
+                scheduleContext.returnTo.id,
+                scheduleContext.returnTo.context,
               )
             }
           >
@@ -10213,7 +10293,9 @@ function App() {
         )}
         <Schedule
           key={showAxSchedule ? axScheduleLink.date : undefined}
-          initialDate={showAxSchedule ? axScheduleLink.date : navigationContext.date}
+          accountId={authContext.session?.user?.id}
+          organizationId={authContext.membership?.organization_id}
+          initialDate={showAxSchedule ? axScheduleLink.date : scheduleContext.date}
           axWorkplaceName={showAxSchedule
             ? authContext.membership.timefit_user_organizations?.name || "현재 사업장"
             : null}
@@ -10249,7 +10331,7 @@ function App() {
           organizationId={authContext.membership?.organization_id}
           organizationName={authContext.membership?.timefit_user_organizations?.name}
           accountId={authContext.session?.user?.id}
-          initialMonth={navigationContext.month}
+          initialMonth={navigationContexts.payroll?.month}
           onOpenAttendance={
             authContext.isOrganizationOwner ||
             authContext.managementAccount?.permissions?.includes(
@@ -10284,7 +10366,7 @@ function App() {
         <SalesAnalytics
           accountId={authContext.session?.user?.id}
           organizationId={authContext.membership?.organization_id}
-          initialFrom={navigationContext.from}
+          initialFrom={navigationContexts.sales?.from}
           canSync={canSyncSales}
         />
       </>
@@ -10294,7 +10376,7 @@ function App() {
         organizationId={authContext.membership?.organization_id}
         accountId={authContext.session?.user?.id}
         employees={employees}
-        navigationContext={navigationContext}
+        navigationContext={navigationContexts.documents}
         onNavigate={navigateManager}
         canReview={Boolean(
           authContext.isOrganizationOwner ||
@@ -10399,7 +10481,7 @@ function App() {
   const employeeContent = {
     employeeHome: (
       <EmployeeHome
-        setActive={setActive}
+        setActive={visitScreen}
         attendanceAction={employeeAttendanceAction}
         profile={authContext.profile}
         employee={currentEmployee}
@@ -10436,32 +10518,7 @@ function App() {
       />
     ),
   };
-  const permissionNavMap = {
-    dashboard: "dashboard.view",
-    attendance: "attendance.view",
-    shortTerm: "attendance.view",
-    schedule: "schedule.view",
-    leave: "leave.view",
-    payroll: "payroll.view",
-    sales: "sales.view",
-    documents: "finance.view",
-    employees: "employee.view",
-    settings: "settings.manage",
-  };
-  const allowedPermissions = authContext.managementAccount?.permissions || [];
-  const permittedNav = authContext.managementAccount
-    ? nav.filter(([id]) =>
-        id === "costing"
-          ? canSeeCostingNavigation(authContext)
-          : id === "documents"
-          ? canViewFinance
-          : id === "employees"
-            ? allowedPermissions.includes("employee.view") ||
-              allowedPermissions.includes("employee.manage")
-            : permissionNavMap[id] &&
-              allowedPermissions.includes(permissionNavMap[id]),
-      )
-    : nav.filter(([id]) => id !== 'costing' || canSeeCostingNavigation(authContext));
+  const permittedNav = availableManagerScreens(authContext);
   const permittedGroups = managerMenuGroups
     .map((group) => ({
       ...group,
@@ -10481,15 +10538,10 @@ function App() {
     const key = accountModeStorageKey(authContext);
     if (key) window.localStorage.setItem(key, nextMode);
     leaveAxSchedule();
+    screenScrollPositions.current[`${mode}:${active}`] = window.scrollY;
     setMode(nextMode);
     setModal(null);
-    setNavigationContext({});
-    if (nextMode === "manager") {
-      const landing = permittedNav[0]?.[0] || "dashboard";
-      navigateManager(landing);
-    } else {
-      setActive("employeeHome");
-    }
+    setActive(initialScreenFor(authContext, nextMode));
   };
   const managerMobilePriority = ["dashboard", "schedule", "documents"];
   const managerMobilePrimary = managerMobilePriority
@@ -10514,6 +10566,11 @@ function App() {
   const visitedScreenScope = `${authContext.session?.user?.id || "guest"}:${
     authContext.membership?.organization_id || "none"
   }`;
+  const sessionScreenKey = webViewKey(authContext.session?.user?.id, authContext.membership?.organization_id, `screen:${mode}`);
+  const menuScreen = (mode === "manager" ? permittedNav : employeeNav).some(([id]) => id === active);
+  useEffect(() => {
+    if (menuScreen && !showAxSchedule) rememberTabView(sessionScreenKey, active);
+  }, [sessionScreenKey, menuScreen, active, showAxSchedule]);
   useEffect(() => {
     setVisitedScreens((current) => {
       if (visitedScreenScopeRef.current !== visitedScreenScope) {
@@ -10535,7 +10592,7 @@ function App() {
     new Set([...retainedScreenIds, active]),
   ).filter((id) => screenContentByMode[id] !== undefined);
   const content = (
-    <>
+    <React.Fragment key={visitedScreenScope}>
       {mountedScreenIds.map((id) => (
         <div
           className="persistent-screen"
@@ -10546,7 +10603,7 @@ function App() {
           {screenContentByMode[id]}
         </div>
       ))}
-    </>
+    </React.Fragment>
   );
   const saveEmployee = async (event) => {
     event.preventDefault();
@@ -11026,7 +11083,7 @@ function App() {
   const acceptInvite = async () => {
     try {
       await acceptEmployeeInvitation(authContext.invitation.id);
-      setAuthContext(await getAuthContext());
+      await retryAuthRef.current?.(false);
       setToast("초대를 수락했어요. 이제 사업장에 연결됐습니다.");
     } catch (error) {
       setToast(error.message || "초대를 수락하지 못했습니다.");
@@ -11034,17 +11091,10 @@ function App() {
   };
   const logout = async () => {
     authGenerationRef.current += 1;
-    clearWorkforceState();
-    invalidateViewCache();
-    activeOrganizationRef.current = null;
-    activeAccountRef.current = null;
+    clearAccount();
+    setAuthStalled(false);
+    setAuthLoading(false);
     setAuthError("");
-    setAuthContext({
-      session: null,
-      profile: null,
-      membership: null,
-      invitation: null,
-    });
     try {
       await signOut();
     } catch (error) {
@@ -11055,7 +11105,7 @@ function App() {
   // Only block the first session lookup. Workforce refreshes can happen while
   // moving between admin pages; keeping the shell mounted prevents a delayed
   // Supabase response from making navigation look frozen.
-  if (authLoading || authStalled)
+  if (!authContext.session && (authLoading || authStalled))
     return (
       <main className="auth-page">
         <section className="auth-card">
@@ -11068,7 +11118,7 @@ function App() {
               <p className="auth-description">
                 계정 정보를 확인하는 데 시간이 걸리고 있어요.
               </p>
-              <button className="cta" onClick={() => window.location.reload()}>
+              <button className="cta" onClick={() => retryAuthRef.current?.()}>
                 다시 시도
               </button>
             </>
@@ -11090,15 +11140,12 @@ function App() {
               ? "AX 채팅에서 근무표 링크를 다시 열어 주세요."
               : "이 사업장의 근무표 조회 권한이 있는 계정으로 로그인해 주세요."}
           </p>
-          <a className="outline" href="/">TimeFit 홈</a>
+          <button className="outline" type="button" onClick={() => navigateManager("dashboard")}>TimeFit 홈</button>
         </section>
       </main>
     );
   }
-  const hasWorkforceSnapshot =
-    employees.length > 0 ||
-    Object.keys(schedules).length > 0 ||
-    leaveRequests.length > 0;
+  const hasWorkforceSnapshot = workforceReady;
   employeeAvatarRegistry = Object.fromEntries(
     employees.map((employee) => [employee.name, employee]),
   );
@@ -11159,7 +11206,7 @@ function App() {
               <button
                 key={id}
                 className={active === id ? "active" : ""}
-                onClick={() => setActive(id)}
+                onClick={() => visitScreen(id)}
               >
                 <i>{icon}</i>
                 <span>{label}</span>
@@ -11264,7 +11311,7 @@ function App() {
                 ? setModal("more")
                 : mode === "manager"
                   ? navigateManager(id)
-                  : setActive(id)
+                  : visitScreen(id)
             }
           >
             <i>{icon}</i>
@@ -11661,7 +11708,7 @@ function App() {
             className="submit"
             onClick={() => {
               setModal(null);
-              setActive("attendance");
+              navigateManager("attendance", EMPTY_SCREEN_CONTEXT);
             }}
           >
             출퇴근 관리로 이동

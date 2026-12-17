@@ -58,7 +58,9 @@ export async function getStaticAttendanceQr(organizationId) {
 
 export async function getAuthContext() {
   if (!supabase) return { session: null, profile: null, membership: null, invitation: null };
-  let { data: { session } } = await requestWithTimeout(supabase.auth.getSession(), 'auth_session');
+  const sessionResult = await requestWithTimeout(supabase.auth.getSession(), 'auth_session');
+  if (sessionResult.error) throw sessionResult.error;
+  let { session } = sessionResult.data;
   // A restored tab can briefly hold an expired access token. Refresh it before
   // calling the authenticated context function so a stale JWT is never sent.
   // Multiple UI requests share this refresh operation to avoid rotating the

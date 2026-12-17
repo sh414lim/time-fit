@@ -1,8 +1,8 @@
 import { start } from 'workflow/api';
 import { granterConfigured } from './_granter.js';
 import { authorizeFinance, financeError, financeRest, financeServerConfigured, methodNotAllowed } from './_finance-server.js';
-import { publicGranterSyncRun } from './_granter-sync-store.js';
-import { GRANTER_FINANCE_TICKET_TYPES } from './granter-finance-analytics.js';
+import { loadActiveGranterSyncRun, publicGranterSyncRun } from './_granter-sync-store.js';
+import { GRANTER_FINANCE_TICKET_TYPES, todayInSeoul } from './granter-finance-analytics.js';
 import { runGranterFinanceSync } from '../../workflows/granter-finance-sync.js';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -27,12 +27,14 @@ export default async function handler(req, res) {
 
     const scope = input?.scope === 'all' ? 'all' : 'period';
     const from = String(input?.from || '');
-    const to = String(input?.to || '');
+    const to = scope === 'all' ? todayInSeoul() : String(input?.to || '');
     if (!DATE_PATTERN.test(from) || !DATE_PATTERN.test(to) || from > to) return res.status(400).json({ ok: false, error: '조회 기간을 확인해 주세요.' });
     const requestKey = String(input?.requestKey || '').replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 120) || crypto.randomUUID();
     const idempotencyKey = `${scope}:${from}:${to}:${requestKey}`;
     const existing = await financeRest(`timefit_user_granter_sync_runs?organization_id=eq.${encode(organizationId)}&idempotency_key=eq.${encode(idempotencyKey)}&select=*&limit=1`);
     if (existing[0]) return res.status(200).json({ ok: true, duplicateRequest: true, run: publicGranterSyncRun(existing[0]) });
+    const active = await loadActiveGranterSyncRun({ organizationId, scope, from, to });
+    if (active) return res.status(200).json({ ok: true, duplicateRequest: true, run: active });
 
     const rows = await financeRest('timefit_user_granter_sync_runs', {
       method: 'POST',

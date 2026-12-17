@@ -22,9 +22,10 @@ export async function loadLatestGranterAnalytics({ organizationId, scope, from, 
   };
 }
 
-export async function loadActiveGranterSyncRun({ organizationId, scope, to }) {
+export async function loadActiveGranterSyncRun({ organizationId, scope, from, to }) {
+  const rangeStart = scope === 'period' ? `&range_from=eq.${encode(from)}` : '';
   const rows = await financeRest(
-    `timefit_user_granter_sync_runs?organization_id=eq.${encode(organizationId)}&requested_scope=eq.${encode(scope)}&range_to=eq.${encode(to)}&status=in.(queued,running)&select=*&order=created_at.desc&limit=1`,
+    `timefit_user_granter_sync_runs?organization_id=eq.${encode(organizationId)}&requested_scope=eq.${encode(scope)}${rangeStart}&range_to=eq.${encode(to)}&status=in.(queued,running)&select=*&order=created_at.desc&limit=1`,
   );
   return rows[0] ? publicGranterSyncRun(rows[0]) : null;
 }

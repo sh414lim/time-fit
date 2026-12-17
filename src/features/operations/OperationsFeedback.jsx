@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { addDays, attendanceIssues, kstDate, recentCompletedWeek, validAttendanceCorrection } from '../../../shared/operations.js';
 import { correctAttendance, loadOperations } from './operationsApi';
 import { readViewCache, writeViewCache } from '../../lib/viewCache';
+import { readTabDate, rememberTabView, webViewKey } from '../../lib/webNavigationState';
 import SalesAnalysisReport from './SalesAnalysisReport';
 
 const number = value => Math.round(value).toLocaleString('ko-KR');
@@ -69,7 +70,10 @@ export function OperationsHome({ employees, leaves, organizationId, accountId, i
 
 export function WeeklyFeedback({ organizationId, accountId, detailed = false, initialFrom, onNavigate, refreshToken, onSync, syncing = false, syncMessage = '' }) {
   const today = kstDate(useNow()), latest = recentCompletedWeek(today);
-  const [selectedFrom, setSelectedFrom] = useState(initialFrom || latest.from);
+  const periodKey = detailed ? webViewKey(accountId, organizationId, 'sales-from') : null;
+  const [selectedFrom, setSelectedFrom] = useState(() => initialFrom || readTabDate(periodKey) || latest.from);
+  useEffect(() => { if (initialFrom) setSelectedFrom(initialFrom); }, [initialFrom]);
+  useEffect(() => { rememberTabView(periodKey, selectedFrom); }, [periodKey, selectedFrom]);
   const from = detailed ? selectedFrom : latest.from;
   const resource = useOperations(organizationId, 'weekly', { from }, true, refreshToken, accountId);
   const data = resource.data;

@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import DailyProcurement from './DailyProcurement.jsx';
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import { compareQuantities,groupMenuItems,reorderRows } from '../../../shared/costing/adminContracts.js';
@@ -39,7 +40,7 @@ export default function AdminWorkspace({cacheKey,api,organizationId,organization
   const missingRecipes=menus.filter(i=>quotes.get(i.id)?.status!=='complete');
   const panels=Object.fromEntries(tabs.map(([id,label])=>[id,{id:tabId+'-'+id+'-panel',role:'tabpanel',tabIndex:0,'aria-labelledby':tabId+'-'+id,hidden:tab!==id}]));
   return <div className={base.workspace+' '+s.workspace+(embedded?' '+base.embeddedWorkspace:'')}>
-    <div className={base.masthead}><div><p className={base.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴와 재료부터 매입·입고·실사까지 관리하세요.</p></div>{!embedded&&<a href="/" className={s.secondary}>타임핏 홈으로</a>}</div>
+    <div className={base.masthead}><div><p className={base.eyebrow}>TIMEFIT · COST & INVENTORY</p><h1>원가·재고</h1><p>메뉴와 재료부터 매입·입고·실사까지 관리하세요.</p></div>{!embedded&&<Link href="/" className={s.secondary}>타임핏 홈으로</Link>}</div>
     <div className={s.workplaceBar}><strong>{organizationName||'현재 사업장'}</strong><span>{data?at(data.asOf)+' 조회 · 저장 시 갱신':'필요할 때 자료를 조회합니다.'}</span>{data&&<button type="button" className={s.secondary} disabled={busy||state.kind==='loading'} onClick={refresh}>관리 자료 새로고침</button>}</div>
     {data&&<div className={s.filters}><label>원가 계산 기준 사업장<select value={pricingLocation} disabled={busy} onChange={e=>setPricingLocation(e.target.value)}><option value="">공통 등록 단가</option>{active(data.locations).map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label><span className={s.help}>{pricingLocation?'선택 사업장의 확정 단가로 계산합니다. 미확정·같은 날 복수 단가는 미확인으로 표시합니다.':'공통으로 직접 등록한 단가로 계산합니다.'}</span></div>}
     <nav className={s.tabs} role="tablist" aria-label="원가·재고 업무" onKeyDown={keyTab}>{tabs.map(([id,label])=><button type="button" role="tab" disabled={!data||state.kind==='loading'} key={id} ref={el=>{tabRefs.current[id]=el;}} id={tabId+'-'+id} aria-controls={panels[id].id} aria-selected={tab===id} tabIndex={tab===id?0:-1} onClick={()=>setTab(id)}>{label}</button>)}</nav>

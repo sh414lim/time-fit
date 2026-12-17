@@ -16,25 +16,31 @@ import { readViewCache, writeViewCache } from '../../lib/viewCache';
 import { receiptProcessingIssue, receiptRequestFailure, receiptRequestFeedback } from '../../lib/receipt-processing-status.js';
 import ReceiptLineItems, { readReceiptEdits } from './ReceiptLineItems';
 import ReceiptSourceEvidence from './ReceiptSourceEvidence';
+import { expenseReviewStateKey, normalizeExpenseReviewState, readExpenseUiState, writeExpenseUiState } from './expenseWorkspaceState';
 
 const money = value => new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 0 }).format(Number(value) || 0);
 const REVIEW_CACHE_TTL_MS = 5 * 60_000;
 
 export default function ExpenseReviewQueue({ organizationId, accountId = '', canReview = true, focusDocumentId = '', refreshToken = 0 }) {
-  const initialCacheKey = `expense-review:${accountId || 'account'}:${organizationId}:attention:all`;
-  const initialDocuments = readViewCache(initialCacheKey, Date.now(), REVIEW_CACHE_TTL_MS);
+  const storageKey = expenseReviewStateKey(accountId, organizationId);
+  const [initial] = useState(() => readExpenseUiState(storageKey, normalizeExpenseReviewState));
+  const [costCenterId, setCostCenterId] = useState(initial.costCenterId);
+  const [status, setStatus] = useState(initial.status);
+  const cacheKey = `expense-review:${accountId || 'account'}:${organizationId}:${status}:${costCenterId || 'all'}`;
+  const [initialDocuments] = useState(() => readViewCache(cacheKey, Date.now(), REVIEW_CACHE_TTL_MS));
   const [documents, setDocuments] = useState(initialDocuments || []);
   const [loading, setLoading] = useState(!initialDocuments);
   const [busyId, setBusyId] = useState('');
-  const [expandedId, setExpandedId] = useState('');
+  const [expandedId, setExpandedId] = useState(initial.expandedId);
   const [message, setMessage] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
   const [costCenters, setCostCenters] = useState([]);
-  const [costCenterId, setCostCenterId] = useState('');
-  const [status, setStatus] = useState('attention');
   const [originalUrls, setOriginalUrls] = useState({});
   const focusedDocumentId = useRef('');
-  const cacheKey = `expense-review:${accountId || 'account'}:${organizationId}:${status}:${costCenterId || 'all'}`;
+  const queryVersion = useRef(0);
+  useEffect(() => {
+    writeExpenseUiState(storageKey, { status, costCenterId, expandedId }, normalizeExpenseReviewState);
+  }, [storageKey, status, costCenterId, expandedId]);
 
   const applyDocuments = next => {
     setDocuments(next);
@@ -43,16 +49,29 @@ export default function ExpenseReviewQueue({ organizationId, accountId = '', can
   };
   const refresh = async ({ preserve = false, reportError = true } = {}) => {
     if (!organizationId) return;
+    const version = ++queryVersion.current;
     if (!preserve) setLoading(true);
-    try { const next = await loadExpenseReviewQueue(organizationId, status, costCenterId); writeViewCache(cacheKey, next); applyDocuments(next); }
-    catch { if (reportError) setMessage('확인 필요 영수증을 불러오지 못했습니다.'); }
-    finally { setLoading(false); }
+    try {
+      const next = await loadExpenseReviewQueue(organizationId, status, costCenterId);
+      if (version !== queryVersion.current) return;
+      writeViewCache(cacheKey, next);
+      applyDocuments(next);
+    } catch {
+      if (version === queryVersion.current && reportError) setMessage('확인 필요 영수증을 불러오지 못했습니다.');
+    } finally {
+      if (version === queryVersion.current) setLoading(false);
+    }
   };
   useEffect(() => {
     const cached = readViewCache(cacheKey, Date.now(), REVIEW_CACHE_TTL_MS);
-    if (cached) { applyDocuments(cached); setLoading(false); refresh({ preserve: true }); return; }
-    setDocuments([]);
-    refresh();
+    if (cached) {
+      applyDocuments(cached);
+      setLoading(false);
+    } else {
+      setDocuments([]);
+      void refresh();
+    }
+    return () => { queryVersion.current += 1; };
   }, [cacheKey]);
   useEffect(() => { if (refreshToken > 0) refresh({ preserve: true }); }, [refreshToken]);
   useEffect(() => {
@@ -67,18 +86,23 @@ export default function ExpenseReviewQueue({ organizationId, accountId = '', can
     if (!targetDocument) return;
     focusedDocumentId.current = focusDocumentId;
     setExpandedId(focusDocumentId);
-    if (!originalUrls[focusDocumentId]) openFinanceDocument(targetDocument.storage_path).then(url => setOriginalUrls(urls => ({ ...urls, [focusDocumentId]: url }))).catch(error => setMessage(error.message || '영수증 원본을 불러오지 못했습니다.'));
     requestAnimationFrame(() => window.document.getElementById(`expense-review-${focusDocumentId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  }, [documents, focusDocumentId, loading, originalUrls]);
+  }, [documents, focusDocumentId, loading]);
 
-  const toggleExpanded = async document => {
-    if (expandedId === document.id) { setExpandedId(''); return; }
-    setExpandedId(document.id);
-    if (!originalUrls[document.id]) {
-      try { const url = await openFinanceDocument(document.storage_path); setOriginalUrls(urls => ({ ...urls, [document.id]: url })); }
-      catch (error) { setMessage(error.message || '영수증 원본을 불러오지 못했습니다.'); }
-    }
-  };
+  const expandedPath = documents.find(document => document.id === expandedId)?.storage_path;
+  const expandedUrl = originalUrls[expandedId];
+  useEffect(() => {
+    if (!expandedPath || expandedUrl) return;
+    let current = true;
+    openFinanceDocument(expandedPath).then(url => {
+      if (current) setOriginalUrls(urls => ({ ...urls, [expandedId]: url }));
+    }).catch(error => {
+      if (current) setMessage(error.message || '영수증 원본을 불러오지 못했습니다.');
+    });
+    return () => { current = false; };
+  }, [expandedId, expandedPath, expandedUrl]);
+
+  const toggleExpanded = document => setExpandedId(current => current === document.id ? '' : document.id);
 
   const review = async (document, match, action) => {
     if (action === 'confirm' && !window.confirm(`${match.transaction?.merchant_name || '카드 거래'}와 영수증을 한 지출로 확정할까요?`)) return;
