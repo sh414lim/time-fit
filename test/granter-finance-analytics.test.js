@@ -1,14 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import analyticsHandler, {
+  assembleGranterFinanceAnalytics,
+  collectGranterFinanceSource,
+  createGranterAnalyticsRequest,
+  failedGranterSource,
   groupGranterFinanceRows,
   granterAttemptsForScope,
   granterBudgetForScope,
   normalizeGranterFinanceTicket,
   settleGranterRequests,
   summarizeGranterFinanceRows,
+  summarizeGranterSource,
   todayInSeoul,
 } from '../server/api/granter-finance-analytics.js';
+import { granterRequest } from '../server/api/_granter.js';
 import { filterGranterRows, formatBusinessNumber, preservesGranterSources, summarizeFilteredGranterRows } from '../src/features/finance/granterAnalyticsModel.js';
 
 const assets = new Map([['21750', { id: 21750, assetType: 'BANK_ACCOUNT', name: '국민은행 3843' }]]);
@@ -104,6 +110,94 @@ test('inline requests have a shorter budget than background syncs', () => {
   assert.deepEqual(granterBudgetForScope('period'), { budgetMs: 26000, timeoutMs: 8000 });
   assert.deepEqual(granterBudgetForScope('period', { background: true }), { budgetMs: 110000, timeoutMs: 15000 });
   assert.deepEqual(granterBudgetForScope('all'), { budgetMs: 110000, timeoutMs: 30000 });
+});
+
+test('an oversized ticket interval is split into inclusive, non-overlapping intervals', async () => {
+  const calls = [];
+  const type = 'MERCHANT_CARD_TRANSACTION_TICKET';
+  const range = { from: '2026-11-03', to: '2026-11-04', trendFrom: '2026-11-01' };
+  const source = await collectGranterFinanceSource({
+    ticketType: type,
+    range,
+    references: { assets: [], contacts: [] },
+    request: async (_path, { body }) => {
+      calls.push([body.startDate, body.endDate]);
+      if (calls.length === 1) throw new Error('granter_response_too_large');
+      const id = calls.length;
+      const ticket = { id, transactAt: body.endDate, amount: id === 2 ? 400 : 0, transactionType: 'IN' };
+      return { payload: [ticket, ticket], revision: 'current' };
+    },
+  });
+  assert.deepEqual(calls, [
+    ['2026-11-01', '2026-11-04'], ['2026-11-01', '2026-11-02'], ['2026-11-03', '2026-11-04'],
+  ]);
+  const result = summarizeGranterSource(source, range);
+  assert.equal(result.sourceStatus.count, 1);
+  assert.equal(result.transactions[0].amount, 0);
+  assert.deepEqual(result.groups.months.map(group => [group.count, group.inAmount]), [[2, 400]]);
+});
+
+test('an empty ticket array is loaded while a malformed response is a source error', async () => {
+  const query = {
+    ticketType: 'PG_TRANSACTION_TICKET',
+    range: { from: '2026-11-01', to: '2026-11-30', trendFrom: '2026-11-01' },
+    references: { assets: [], contacts: [] },
+  };
+  const empty = await collectGranterFinanceSource({ ...query, request: async () => ({ payload: [] }) });
+  const source = summarizeGranterSource(empty, query.range);
+  const failure = failedGranterSource('SOCIAL_INSURANCE_PREMIUM_TICKET', { status: 429 });
+  const result = assembleGranterFinanceAnalytics({
+    scope: 'period', range: query.range,
+    references: { assets: [], contacts: [], categories: [], tags: [], warnings: [] },
+    sourceStatus: [source.sourceStatus, failure], sources: [source],
+  });
+  assert.deepEqual(result.sourceStatus.map(({ status, count }) => [status, count]), [['loaded', 0], ['failed', 0]]);
+  assert.deepEqual(result.retryableSourceTypes, [failure.ticketType]);
+  await assert.rejects(
+    collectGranterFinanceSource({ ...query, request: async () => ({ payload: { error: 'provider unavailable' } }) }),
+    /granter_tickets_invalid/,
+  );
+});
+
+test('a 429 stops outbound calls for Retry-After, including when the inline budget runs out', async () => {
+  const urls = [];
+  let now = 0;
+  const limited = Object.assign(new Error('rate limited'), { status: 429, retryAfterMs: 60000 });
+  const config = {
+    attempts: 2,
+    timeoutMs: 8000,
+    now: () => now,
+    wait: async ms => { now += ms; },
+    request: async path => {
+      urls.push([path, now]);
+      if (urls.length === 1) throw limited;
+      return { payload: [] };
+    },
+  };
+  const inline = createGranterAnalyticsRequest({ ...config, budgetMs: 26000 });
+  await assert.rejects(inline('/tickets'), limited);
+  await assert.rejects(inline('/assets'), limited);
+  assert.deepEqual(urls, [['/tickets', 0]]);
+  urls.length = 0;
+  const background = createGranterAnalyticsRequest({ ...config, budgetMs: 110000 });
+  await background('/tickets');
+  assert.deepEqual(urls, [['/tickets', 0], ['/tickets', 60000]]);
+});
+
+test('the HTTP client preserves Retry-After even when the gateway body is not JSON', async t => {
+  const key = process.env.GRANTER_READ_API_KEY;
+  process.env.GRANTER_READ_API_KEY = 'fixture-read-api-key';
+  t.after(() => {
+    if (key === undefined) delete process.env.GRANTER_READ_API_KEY;
+    else process.env.GRANTER_READ_API_KEY = key;
+  });
+  await assert.rejects(
+    granterRequest('/api/public-docs/tickets', {
+      method: 'POST',
+      fetchImpl: async () => new Response('too many requests', { status: 429, headers: { 'Retry-After': '12' } }),
+    }),
+    { status: 429, retryAfterMs: 12000 },
+  );
 });
 
 test('reopening the same month reads the latest completed sync from storage', async t => {

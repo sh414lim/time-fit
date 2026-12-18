@@ -8,9 +8,10 @@ const FALLBACK_HISTORY_START = '2018-01-01';
 const REQUEST_GAP_MS = 350;
 const PERIOD_REQUEST_TIMEOUT_MS = 8000;
 const PERIOD_BUDGET_MS = 26000;
-// Granter allows up to 366 calendar days per request. Using the full window
-// keeps all-source collection fast while the requests themselves stay serial.
-const WINDOW_DAYS = 365;
+const MAX_WINDOW_DAYS = 366;
+const MERCHANT_WINDOW_DAYS = 93;
+const DAY_MS = 86400000;
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export const GRANTER_FINANCE_TICKET_TYPES = Object.freeze([
   'EXPENSE_TICKET',
@@ -59,7 +60,12 @@ const number = value => {
 const dateKey = value => String(value || '').slice(0, 10);
 const monthKey = value => dateKey(value).slice(0, 7);
 const text = (...values) => values.map(value => String(value || '').trim()).find(Boolean) || '';
-const arrayPayload = value => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : Array.isArray(value?.data) ? value.data : [];
+function payloadRows(value) {
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.items)) return value.items;
+  if (Array.isArray(value?.data)) return value.data;
+  return null;
+}
 
 const registrationNumber = value => {
   const digits = String(value || '').replace(/\D/g, '');
@@ -77,14 +83,14 @@ export function todayInSeoul(now = new Date()) {
   return `${value.year}-${value.month}-${value.day}`;
 }
 
-function dateWindows(from, to) {
+function dateWindows(from, to, days) {
   const windows = [];
   let cursor = new Date(`${from}T00:00:00Z`);
   const end = new Date(`${to}T00:00:00Z`);
   while (cursor <= end) {
-    const windowEnd = new Date(Math.min(end.getTime(), cursor.getTime() + WINDOW_DAYS * 86400000));
+    const windowEnd = new Date(Math.min(end.getTime(), cursor.getTime() + (days - 1) * DAY_MS));
     windows.push({ startDate: cursor.toISOString().slice(0, 10), endDate: windowEnd.toISOString().slice(0, 10) });
-    cursor = new Date(windowEnd.getTime() + 86400000);
+    cursor = new Date(windowEnd.getTime() + DAY_MS);
   }
   return windows;
 }
@@ -113,12 +119,12 @@ function nestedAsset(ticket = {}) {
 export function normalizeGranterFinanceTicket(ticket = {}, requestedType, assetsById = new Map(), contactsById = new Map()) {
   const id = Number(ticket.id);
   const ticketType = requestedType || ticket.ticketType;
-  const amount = number(ticket.amount
+  const rawAmount = ticket.amount
     ?? ticket.purchaseUsage?.amount
     ?? ticket.cardUsage?.amount
     ?? ticket.bankTransaction?.amount
     ?? ticket.taxInvoice?.totalAmount
-    ?? ticket.cashReceipt?.totalAmount);
+    ?? ticket.cashReceipt?.totalAmount;
   const occurredAt = text(
     ticket.transactAt,
     ticket.purchaseUsage?.purchaseDate,
@@ -126,7 +132,9 @@ export function normalizeGranterFinanceTicket(ticket = {}, requestedType, assets
     ticket.cardUsage?.paymentDate,
     ticket.createdAt,
   );
-  if (!Number.isInteger(id) || id <= 0 || !amount || !DATE_PATTERN.test(dateKey(occurredAt))) return null;
+  if (!Number.isInteger(id) || id <= 0 || rawAmount == null || rawAmount === '' || !Number.isFinite(Number(rawAmount))
+    || !DATE_PATTERN.test(dateKey(occurredAt))) return null;
+  const amount = number(rawAmount);
 
   const rawDirection = String(ticket.transactionType || ticket.bankTransaction?.transactionType || 'OUT').toUpperCase();
   const direction = rawDirection === 'IN' ? 'in' : 'out';
@@ -233,7 +241,7 @@ export function groupGranterFinanceRows(rows = [], dimension) {
       else row.tags.forEach(tag => add(tag.id || tag.name, tag.name, row));
     }
   });
-  return [...groups.values()].sort((a, b) => Math.max(b.inAmount, b.outAmount) - Math.max(a.inAmount, a.outAmount) || b.count - a.count);
+  return [...groups.values()].sort(sortGroups);
 }
 
 export function summarizeGranterFinanceRows(rows = []) {
@@ -271,24 +279,41 @@ function deadlineExceeded() {
   return error;
 }
 
-async function granterRequestWithRetry(path, options, attempts = 4, { deadlineAt = Number.POSITIVE_INFINITY, timeoutMs = 30000 } = {}) {
-  let lastError;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    try {
-      const remainingMs = deadlineAt - Date.now();
-      if (remainingMs <= 0) throw deadlineExceeded();
-      return await granterRequest(path, {
-        ...(options || {}),
-        timeoutMs: Math.min(timeoutMs, remainingMs),
-      });
-    } catch (error) {
-      lastError = error;
-      const retryable = error?.status === 429 || Number(error?.status) >= 500 || error?.name === 'TimeoutError' || error?.name === 'AbortError';
-      if (!retryable || attempt === attempts - 1) throw error;
-      await new Promise(resolve => setTimeout(resolve, 1000 * (2 ** attempt)));
+export function granterRetryDelay(error, attempt = 0) {
+  if (error?.status === 429) return Math.max(REQUEST_GAP_MS, error.retryAfterMs ?? 60000);
+  if (Number(error?.status) >= 500 || ['TimeoutError', 'AbortError'].includes(error?.name)) return 1000 * (2 ** attempt);
+  return 0;
+}
+
+export function createGranterAnalyticsRequest({
+  budgetMs, timeoutMs, attempts, request = granterRequest, wait = delay, now = Date.now,
+}) {
+  const deadlineAt = now() + budgetMs;
+  let nextRequestAt = 0;
+  let rateLimitError = null;
+  return async (path, options) => {
+    for (let attempt = 0; ; attempt += 1) {
+      const waitMs = Math.max(0, nextRequestAt - now());
+      if (waitMs >= deadlineAt - now()) throw rateLimitError || deadlineExceeded();
+      if (waitMs) await wait(waitMs);
+      rateLimitError = null;
+      try {
+        const remainingMs = deadlineAt - now();
+        if (remainingMs <= 0) throw deadlineExceeded();
+        return await request(path, { ...options, timeoutMs: Math.min(timeoutMs, remainingMs) });
+      } catch (error) {
+        const retryMs = granterRetryDelay(error, attempt);
+        nextRequestAt = now() + retryMs;
+        if (error?.status === 429) {
+          error.retryAt = nextRequestAt;
+          rateLimitError = error;
+        }
+        if (!retryMs || attempt + 1 >= attempts || retryMs >= deadlineAt - now()) throw error;
+      } finally {
+        nextRequestAt = Math.max(nextRequestAt, now() + REQUEST_GAP_MS);
+      }
     }
-  }
-  throw lastError;
+  };
 }
 
 export function granterAttemptsForScope(scope) {
@@ -302,194 +327,240 @@ export function granterBudgetForScope(scope, { background = false } = {}) {
     : { budgetMs: 110000, timeoutMs: 30000 };
 }
 
-async function loadAssets(attempts, requestPolicy) {
+async function loadAssets(request) {
   const settled = await settleGranterRequests(ASSET_TYPES.map(assetType => async () => {
-    const result = await granterRequestWithRetry('/api/public-docs/assets', { method: 'POST', body: { assetType } }, attempts, requestPolicy);
-    return { assetType, rows: arrayPayload(result.payload), revision: result.revision };
-  }));
-  const rows = [];
+    const result = await request('/api/public-docs/assets', { method: 'POST', body: { assetType } });
+    return { rows: payloadRows(result.payload) || [], revision: result.revision };
+  }), { gapMs: 0 });
+  const assets = [];
   const warnings = [];
   let revision = null;
   settled.forEach((result, index) => {
+    const assetType = ASSET_TYPES[index];
     if (result.status === 'fulfilled') {
       revision ||= result.value.revision;
-      result.value.rows.forEach(asset => rows.push({ ...asset, assetType: asset.assetType || result.value.assetType }));
-    } else warnings.push(`asset:${ASSET_TYPES[index]}`);
+      result.value.rows.forEach(asset => assets.push({
+        id: asset.id,
+        assetType: asset.assetType || assetType,
+        name: asset.name || asset.nickname || asset.organizationName || '자산',
+        organizationName: asset.organizationName || null,
+        maskedNumber: asset.maskedNumber || (asset.number ? '•••• ' + String(asset.number).replace(/\D/g, '').slice(-4) : null),
+        isActive: asset.isActive !== false,
+        startDate: asset.startDate,
+        createdAt: asset.createdAt,
+      }));
+    } else warnings.push('asset:' + assetType);
   });
-  return { rows, warnings, revision };
+  const retryAt = Math.max(0, ...settled.map(result => result.reason?.retryAt || 0));
+  return { assets, warnings, revision, retryAt };
 }
 
-function earliestAvailableDate({ workspace, assets }) {
-  const candidates = [
+export async function loadGranterFinanceReferences(request) {
+  const [workspaceResult, subscriptionResult, categoriesResult, tagsResult, contactsResult, assetResult] = await settleGranterRequests([
+    () => request('/api/public-docs/workspace-profile'),
+    () => request('/api/public-docs/subscription'),
+    () => request('/api/public-docs/categories'),
+    () => request('/api/public-docs/ticket-tags'),
+    () => request('/api/public-docs/contacts'),
+    () => loadAssets(request),
+  ], { gapMs: 0 });
+  const authorizationFailure = [workspaceResult, subscriptionResult, categoriesResult, tagsResult, contactsResult]
+    .find(result => result.status === 'rejected' && [401, 403].includes(Number(result.reason?.status)));
+  if (authorizationFailure) throw authorizationFailure.reason;
+  const { assets = [], warnings = ['assets'], revision, retryAt = 0 } = assetResult.value || {};
+  const value = (result, key, fallback) => {
+    if (result.status === 'fulfilled') return result.value.payload || fallback;
+    warnings.push(key);
+    return fallback;
+  };
+  const workspace = value(workspaceResult, 'workspace', {});
+  const subscription = value(subscriptionResult, 'subscription', {});
+  const categories = payloadRows(value(categoriesResult, 'categories', [])) || [];
+  const tags = payloadRows(value(tagsResult, 'tags', [])) || [];
+  const contacts = payloadRows(value(contactsResult, 'contacts', [])) || [];
+  const historyStart = [
     process.env.GRANTER_HISTORY_START_DATE,
     workspace.createdAt,
     workspace.startDate,
     ...assets.flatMap(asset => [asset.startDate, asset.createdAt]),
-  ].map(dateKey).filter(value => DATE_PATTERN.test(value));
-  return candidates.sort()[0] || FALLBACK_HISTORY_START;
+  ].map(dateKey).filter(date => DATE_PATTERN.test(date)).sort()[0] || FALLBACK_HISTORY_START;
+  return {
+    workspace: { id: workspace.workspaceId || workspace.id || null, name: workspace.companyName || workspace.name || 'Granter 워크스페이스' },
+    subscription: { status: subscription.status || subscription.subscriptionStatus || 'UNKNOWN', plan: subscription.planName || subscription.plan || null },
+    categories: categories.map(category => ({ subInfo: category.subInfo })),
+    tags: tags.filter(tag => tag.isHidden !== true).map(tag => ({ id: tag.id, name: tag.name, group: tag.ticketTagGroup?.name || tag.group || null })),
+    contacts: contacts.map(contact => ({
+      id: contact.id,
+      name: contact.companyName || contact.name || '거래처',
+      registrationNumber: registrationNumber(contact.registrationNumber),
+    })),
+    assets: assets.map(({ startDate, createdAt, ...asset }) => asset),
+    historyStart,
+    retryAfterMs: Math.max(0, Math.max(retryAt, ...[workspaceResult, subscriptionResult, categoriesResult, tagsResult, contactsResult]
+      .map(result => result.reason?.retryAt || 0)) - Date.now()),
+    revision: revision || workspaceResult.value?.revision || null,
+    warnings,
+  };
 }
 
-export async function buildAnalytics({ from, to, scope, background = false, onSourceSettled }) {
-  const attempts = granterAttemptsForScope(scope);
-  const budget = granterBudgetForScope(scope, { background });
-  const requestPolicy = { deadlineAt: Date.now() + budget.budgetMs, timeoutMs: budget.timeoutMs };
-  const [workspaceResult, subscriptionResult, categoriesResult, tagsResult, contactsResult, assetResult] = await settleGranterRequests([
-    () => granterRequestWithRetry('/api/public-docs/workspace-profile', undefined, attempts, requestPolicy),
-    () => granterRequestWithRetry('/api/public-docs/subscription', undefined, attempts, requestPolicy),
-    () => granterRequestWithRetry('/api/public-docs/categories', undefined, attempts, requestPolicy),
-    () => granterRequestWithRetry('/api/public-docs/ticket-tags', undefined, attempts, requestPolicy),
-    () => granterRequestWithRetry('/api/public-docs/contacts', undefined, attempts, requestPolicy),
-    () => loadAssets(attempts, requestPolicy),
-  ]);
-  const authorizationFailure = [workspaceResult, subscriptionResult, categoriesResult, tagsResult, contactsResult]
-    .find(result => result.status === 'rejected' && [401, 403].includes(Number(result.reason?.status)));
-  if (authorizationFailure) throw authorizationFailure.reason;
-  const warnings = [];
-  const value = (result, key, fallback) => {
-    if (result.status === 'fulfilled') return result.value.payload;
-    warnings.push(key); return fallback;
-  };
-  const workspace = value(workspaceResult, 'workspace', {});
-  const subscription = value(subscriptionResult, 'subscription', {});
-  const categories = arrayPayload(value(categoriesResult, 'categories', []));
-  const tags = arrayPayload(value(tagsResult, 'tags', []));
-  const contacts = arrayPayload(value(contactsResult, 'contacts', []));
-  const assetBundle = assetResult.status === 'fulfilled' ? assetResult.value : { rows: [], warnings: ['assets'], revision: null };
-  warnings.push(...assetBundle.warnings);
-  const assets = assetBundle.rows;
-  const assetsById = new Map(assets.map(asset => [String(asset.id), asset]));
-  const contactsById = new Map(contacts.map(contact => [String(contact.id), contact]));
-  const startDate = scope === 'all'
-    ? earliestAvailableDate({ workspace, assets })
-    : trendStart(from, 6);
-  const windows = dateWindows(startDate, to);
+export function granterAnalyticsRange({ from, to, scope }, references) {
+  const trendFrom = scope === 'all' ? references.historyStart : trendStart(from);
+  return { from: scope === 'all' ? trendFrom : from, to, trendFrom };
+}
 
-  const ticketResults = [];
-  for (const ticketType of GRANTER_FINANCE_TICKET_TYPES) {
+export async function collectGranterFinanceSource({ ticketType, range, references, request }) {
+  const windowDays = ticketType.startsWith('MERCHANT_CARD_') ? MERCHANT_WINDOW_DAYS : MAX_WINDOW_DAYS;
+  const windows = dateWindows(range.trendFrom, range.to, windowDays);
+  const assets = new Map(references.assets.map(asset => [String(asset.id), asset]));
+  const contacts = new Map(references.contacts.map(contact => [String(contact.id), contact]));
+  const rows = new Map();
+  let revision = null;
+  while (windows.length) {
+    const window = windows.shift();
+    let result;
     try {
-      const rawRows = [];
-      let sourceRevision = null;
-      for (const window of windows) {
-        const result = await granterRequestWithRetry('/api/public-docs/tickets', { method: 'POST', body: { ticketType, ...window } }, attempts, requestPolicy);
-        sourceRevision ||= result.revision;
-        rawRows.push(...arrayPayload(result.payload));
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-      const rows = rawRows.map(row => normalizeGranterFinanceTicket(row, ticketType, assetsById, contactsById)).filter(Boolean);
-      ticketResults.push({ status: 'fulfilled', value: { ticketType, rows, revision: sourceRevision } });
-      await onSourceSettled?.({ ticketType, status: 'loaded', rows, revision: sourceRevision });
-    } catch (reason) {
-      ticketResults.push({ status: 'rejected', reason });
-      await onSourceSettled?.({
-        ticketType,
-        status: 'failed',
-        rows: [],
-        revision: null,
-        errorCode: Number(reason?.status) || null,
-        errorMessage: String(reason?.message || 'granter_source_failed').slice(0, 500),
-      });
+      result = await request('/api/public-docs/tickets', { method: 'POST', body: { ticketType, ...window } });
+    } catch (error) {
+      const oversized = error?.message === 'granter_response_too_large' || error?.status === 413;
+      if (!oversized || window.startDate === window.endDate) throw error;
+      const length = (Date.parse(window.endDate) - Date.parse(window.startDate)) / DAY_MS + 1;
+      windows.unshift(...dateWindows(window.startDate, window.endDate, Math.ceil(length / 2)));
+      continue;
+    }
+    const tickets = payloadRows(result.payload);
+    if (!tickets) throw new Error('granter_tickets_invalid');
+    revision ||= result.revision;
+    for (const ticket of tickets) {
+      const row = normalizeGranterFinanceTicket(ticket, ticketType, assets, contacts);
+      if (!row) throw new Error('granter_ticket_invalid');
+      if (row.date >= range.trendFrom && row.date <= range.to) rows.set(row.id, row);
     }
   }
-  const ticketAuthorizationFailure = ticketResults.find(result =>
-    result.status === 'rejected' && [401, 403].includes(Number(result.reason?.status)),
-  );
-  if (ticketAuthorizationFailure) throw ticketAuthorizationFailure.reason;
-  const allRows = [];
-  const sourceStatus = [];
-  let revision = assetBundle.revision
-    || (workspaceResult.status === 'fulfilled' ? workspaceResult.value.revision : null)
-    || null;
-  ticketResults.forEach((result, index) => {
-    const ticketType = GRANTER_FINANCE_TICKET_TYPES[index];
-    if (result.status === 'rejected') {
-      warnings.push(`ticket:${ticketType}`);
-      const statusCode = Number(result.reason?.status) || null;
-      sourceStatus.push({
-        ticketType,
-        label: GRANTER_TICKET_LABELS[ticketType],
-        status: 'failed',
-        count: 0,
-        statusCode,
-        reason: statusCode === 401 || statusCode === 403
-          ? 'API 키·권한 확인'
-          : statusCode === 400
-            ? '연동 자산 확인'
-            : statusCode === 429
-              ? '요청 제한 · 다시 시도'
-              : statusCode === 504
-                ? '응답 지연 · 다시 시도'
-              : result.reason?.message === 'granter_response_too_large'
-                ? '조회량 분할 필요'
-                : '연동 확인',
-      });
-      return;
-    }
-    revision ||= result.value.revision;
-    const normalized = result.value.rows;
-    allRows.push(...normalized);
-    sourceStatus.push({ ticketType, label: GRANTER_TICKET_LABELS[ticketType], status: 'loaded', count: normalized.length });
-  });
+  return { ticketType, revision, rows: [...rows.values()] };
+}
 
-  const dedupedRows = [...new Map(allRows.map(row => [row.id, row])).values()];
-  const selectedRows = (scope === 'all' ? dedupedRows : dedupedRows.filter(row => row.date >= from && row.date <= to)).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
-  const includedRows = selectedRows.filter(row => row.isIncluded);
-  const categorySeries = categories.reduce((map, category) => {
-    const key = category.subInfo || '계열 미분류';
-    map.set(key, (map.get(key) || 0) + 1);
-    return map;
-  }, new Map());
-  const assetTypes = assets.reduce((map, asset) => {
-    const key = asset.assetType || 'UNKNOWN';
-    map.set(key, (map.get(key) || 0) + 1);
-    return map;
-  }, new Map());
+export function failedGranterSource(ticketType, error) {
+  const statusCode = ['TimeoutError', 'AbortError'].includes(error?.name) ? 504 : Number(error?.status) || null;
+  const reasons = {
+    400: '연동 자산 확인',
+    401: 'API 키·권한 확인',
+    403: 'API 키·권한 확인',
+    413: '조회량 제한',
+    429: '요청 제한 · 다시 시도',
+    504: '응답 지연 · 다시 시도',
+  };
+  const reason = error?.message === 'granter_response_too_large' ? '조회량 제한' : reasons[statusCode] || '연동 확인';
+  return { ticketType, label: GRANTER_TICKET_LABELS[ticketType], status: 'failed', count: 0, statusCode, reason };
+}
+
+const groupDimensions = {
+  categories: 'category', categorySeries: 'categorySeries', tags: 'tag',
+  assets: 'asset', contacts: 'contact', businessNumbers: 'businessNumber',
+  ticketTypes: 'ticketType', directions: 'direction', days: 'day', months: 'month',
+};
+
+const newestFirst = (a, b) => b.occurredAt.localeCompare(a.occurredAt);
+const sortGroups = (a, b) => Math.max(b.inAmount, b.outAmount) - Math.max(a.inAmount, a.outAmount) || b.count - a.count;
+
+export function summarizeGranterSource({ ticketType, rows }, range) {
+  const selectedRows = rows.filter(row => row.date >= range.from).sort(newestFirst);
+  const sourceStatus = { ticketType, label: GRANTER_TICKET_LABELS[ticketType], status: 'loaded', count: selectedRows.length };
+  return {
+    sourceStatus,
+    summary: summarizeGranterFinanceRows(selectedRows),
+    groups: Object.fromEntries(Object.entries(groupDimensions).map(([key, dimension]) => [
+      key, groupGranterFinanceRows(key === 'months' ? rows : selectedRows, dimension),
+    ])),
+    transactions: selectedRows.slice(0, TRANSACTION_LIMIT),
+    taxInvoices: ticketType === 'TAX_INVOICE_TICKET' ? selectedRows : [],
+  };
+}
+
+function combineGroups(sources, key) {
+  const groups = new Map();
+  for (const source of sources) {
+    for (const row of source.groups[key]) {
+      const group = groups.get(row.key) || emptyGroup(row.key, row.label);
+      group.count += row.count;
+      group.inAmount += row.inAmount;
+      group.outAmount += row.outAmount;
+      group.netAmount += row.netAmount;
+      groups.set(row.key, group);
+    }
+  }
+  return [...groups.values()].sort(key === 'days' || key === 'months' ? (a, b) => a.key.localeCompare(b.key) : sortGroups);
+}
+
+function countBy(rows, labelFor, key) {
+  const counts = new Map();
+  for (const row of rows) {
+    const label = labelFor(row);
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return [...counts].map(([label, count]) => ({ [key]: label, count })).sort((a, b) => b.count - a.count);
+}
+
+export function assembleGranterFinanceAnalytics({ scope, range, references, sourceStatus, sources, revision }) {
+  const { workspace, subscription, categories, tags, contacts, assets } = references;
+  const warnings = [...references.warnings, ...sourceStatus.filter(item => item.status === 'failed').map(item => 'ticket:' + item.ticketType)];
+  const summary = summarizeGranterFinanceRows([]);
+  for (const source of sources) {
+    for (const key of Object.keys(summary)) summary[key] += source.summary[key];
+  }
 
   return {
     ok: true,
     configured: true,
     scope,
-    range: { from: scope === 'all' ? startDate : from, to, trendFrom: startDate },
-    workspace: { id: workspace.workspaceId || workspace.id || null, name: workspace.companyName || workspace.name || 'Granter 워크스페이스' },
-    subscription: { status: subscription.status || subscription.subscriptionStatus || 'UNKNOWN', plan: subscription.planName || subscription.plan || null },
-    apiRevision: revision,
+    range,
+    workspace,
+    subscription,
+    apiRevision: references.revision || revision || null,
     generatedAt: new Date().toISOString(),
     warnings,
-    summary: summarizeGranterFinanceRows(selectedRows),
-    groups: {
-      categories: groupGranterFinanceRows(includedRows, 'category'),
-      categorySeries: groupGranterFinanceRows(includedRows, 'categorySeries'),
-      tags: groupGranterFinanceRows(includedRows, 'tag'),
-      assets: groupGranterFinanceRows(includedRows, 'asset'),
-      contacts: groupGranterFinanceRows(includedRows, 'contact'),
-      businessNumbers: groupGranterFinanceRows(includedRows, 'businessNumber'),
-      ticketTypes: groupGranterFinanceRows(includedRows, 'ticketType'),
-      directions: groupGranterFinanceRows(includedRows, 'direction'),
-      days: groupGranterFinanceRows(includedRows, 'day').sort((a, b) => a.key.localeCompare(b.key)),
-      months: groupGranterFinanceRows(dedupedRows, 'month').sort((a, b) => a.key.localeCompare(b.key)),
-    },
+    summary,
+    groups: Object.fromEntries(Object.keys(groupDimensions).map(key => [key, combineGroups(sources, key)])),
     references: {
       accountingCategoryCount: categories.length,
-      accountingCategorySeries: [...categorySeries.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
-      tags: tags.filter(tag => tag.isHidden !== true).map(tag => ({ id: tag.id, name: tag.name, group: tag.ticketTagGroup?.name || tag.group || null })),
+      accountingCategorySeries: countBy(categories, row => row.subInfo || '계열 미분류', 'name'),
+      tags,
       contactCount: contacts.length,
-      contacts: contacts.map(contact => ({
-        id: contact.id,
-        name: contact.companyName || contact.name || '거래처',
-        registrationNumber: registrationNumber(contact.registrationNumber),
-      })),
-      assets: assets.map(asset => ({ id: asset.id, assetType: asset.assetType, name: asset.name || asset.nickname || asset.organizationName || '자산', organizationName: asset.organizationName || null, maskedNumber: asset.maskedNumber || (asset.number ? `•••• ${String(asset.number).replace(/\D/g, '').slice(-4)}` : null), isActive: asset.isActive !== false })),
-      assetTypes: [...assetTypes.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+      contacts,
+      assets,
+      assetTypes: countBy(assets, row => row.assetType || 'UNKNOWN', 'assetType'),
     },
     sourceStatus,
-    partial: warnings.length > 0 || sourceStatus.some(item => item.status === 'failed'),
+    partial: warnings.length > 0,
     retryableSourceTypes: sourceStatus
       .filter(item => item.status === 'failed' && (item.statusCode === 429 || Number(item.statusCode) >= 500))
       .map(item => item.ticketType),
-    transactions: selectedRows.slice(0, TRANSACTION_LIMIT),
-    transactionsTruncated: selectedRows.length > TRANSACTION_LIMIT,
-    taxInvoices: selectedRows.filter(row => row.ticketType === 'TAX_INVOICE_TICKET'),
+    transactions: sources.flatMap(source => source.transactions).sort(newestFirst).slice(0, TRANSACTION_LIMIT),
+    transactionsTruncated: summary.sourceCount > TRANSACTION_LIMIT,
+    taxInvoices: sources.flatMap(source => source.taxInvoices),
     tagsMayOverlap: true,
   };
+}
+
+export async function buildAnalytics({ from, to, scope }) {
+  const request = createGranterAnalyticsRequest({ ...granterBudgetForScope(scope), attempts: granterAttemptsForScope(scope) });
+  const references = await loadGranterFinanceReferences(request);
+  const range = granterAnalyticsRange({ from, to, scope }, references);
+  const sources = [];
+  const sourceStatus = [];
+  let revision = null;
+  for (const ticketType of GRANTER_FINANCE_TICKET_TYPES) {
+    try {
+      const collected = await collectGranterFinanceSource({ ticketType, range, references, request });
+      revision ||= collected.revision;
+      const source = summarizeGranterSource(collected, range);
+      sources.push(source);
+      sourceStatus.push(source.sourceStatus);
+    } catch (error) {
+      if ([401, 403].includes(Number(error?.status))) throw error;
+      sourceStatus.push(failedGranterSource(ticketType, error));
+    }
+  }
+  return assembleGranterFinanceAnalytics({ scope, range, references, sourceStatus, sources, revision });
 }
 
 export default async function handler(req, res) {
