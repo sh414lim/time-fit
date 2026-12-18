@@ -1,9 +1,8 @@
 import { createTimefitAxSignedUrl } from './_timefit-ax.js';
 
 const DEFAULT_BASE_URL = 'https://app.granter.biz';
-// A 366-day ticket query can legitimately contain thousands of bank,
-// settlement, and tax-document rows. Keep a bounded response, but allow the
-// documented full-history windows to pass without truncating valid data.
+// Bound the decompressed body. Ticket collection retries oversized responses
+// with shorter intervals instead of truncating the records.
 const MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 const READ_ONLY_POST_PATHS = new Set([
@@ -116,10 +115,36 @@ export function buildGranterManualTransaction({ document, expense, category, lin
 }
 
 async function readPayload(response) {
-  const text = await response.text();
-  if (Buffer.byteLength(text, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('granter_response_too_large');
-  if (!text) return null;
-  try { return JSON.parse(text); } catch { throw new Error('granter_response_invalid'); }
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new Error('granter_response_too_large');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (!length) return null;
+  try { return JSON.parse(Buffer.concat(chunks, length).toString('utf8')); }
+  catch { throw new Error('granter_response_invalid'); }
+}
+
+export function granterRetryAfterMs(header, seconds, now = Date.now()) {
+  header = header?.trim();
+  if (header && /^\d+$/.test(header)) return Number(header) * 1000;
+  const date = header && Date.parse(header);
+  if (Number.isFinite(date)) return Math.max(0, date - now);
+  if (seconds != null && Number.isFinite(Number(seconds)) && Number(seconds) >= 0) return Number(seconds) * 1000;
+  return 60000;
 }
 
 export async function granterRequest(path, { method = 'GET', body, idempotencyKey, fetchImpl = fetch, timeoutMs = 30000 } = {}) {
@@ -136,10 +161,16 @@ export async function granterRequest(path, { method = 'GET', body, idempotencyKe
     body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     signal: AbortSignal.timeout(Math.max(1, Math.min(Number(timeoutMs) || 30000, 30000))),
   });
-  const payload = await readPayload(response);
+  const payload = await readPayload(response).catch(error => {
+    if (response.ok) throw error;
+    return null;
+  });
   if (!response.ok) {
     const error = new Error(String(payload?.message || payload?.error || payload?.code || `granter_${response.status}`).slice(0, 500));
     error.status = response.status;
+    if (response.status === 429) {
+      error.retryAfterMs = granterRetryAfterMs(response.headers.get('Retry-After'), payload?.retryAfterSeconds);
+    }
     error.code = payload?.code || null;
     error.detail = payload;
     throw error;

@@ -47,5 +47,6 @@ test('Granter long-running collection is registered as a durable workflow', asyn
   const source = await readFile(new URL('../workflows/granter-finance-sync.js', import.meta.url), 'utf8');
   assert.match(source, /['"]use workflow['"]/);
   assert.match(source, /['"]use step['"]/);
-  assert.match(source, /onSourceSettled/);
+  assert.match(source, /await collectGranterSyncSource\(input, range, references, ticketType, attempt, statuses\)/);
+  assert.match(source, /await sleep\(retryAfterMs\)/);
 });

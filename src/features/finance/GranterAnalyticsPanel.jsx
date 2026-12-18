@@ -93,6 +93,8 @@ export default function GranterAnalyticsPanel({ accountId, organizationId, from,
   const error = snapshot?.error || '';
   const syncRun = snapshot?.run;
   const syncing = ['queued', 'running'].includes(syncRun?.status);
+  const sourceStatuses = data?.sourceStatus || [];
+  const loadedSourceCount = sourceStatuses.filter(item => item.status === 'loaded').length;
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [analysisFilters, setAnalysisFilters] = useState(EMPTY_FILTERS);
@@ -217,14 +219,25 @@ export default function GranterAnalyticsPanel({ accountId, organizationId, from,
     {error && <div className="finance-hub-warning" role="alert">{error}<button type="button" disabled={loading || syncing} onClick={() => refresh({ force: true })}>다시 시도</button></div>}
     {data && <>
       <div className="granter-connection-line"><span className="connected">● 연결됨</span><b>{data.workspace?.name}</b><span>{data.range?.from} ~ {data.range?.to}</span><span>API {data.apiRevision || '리비전 미확인'}</span>{data.persisted ? <span>저장본 · {data.syncRun?.finishedAt ? new Date(data.syncRun.finishedAt).toLocaleString('ko-KR') : '완료'}</span> : null}<span>계정과목 {data.references?.accountingCategoryCount || 0}개</span><span>태그 {data.references?.tags?.length || 0}개</span><span>자산 {data.references?.assets?.length || 0}개</span><span>거래처 {data.references?.contactCount || 0}개</span></div>
-      {data.warnings?.length ? <div className="granter-partial-warning">{data.partial ? `${data.sourceStatus?.filter(item => item.status === 'loaded').length || 0}/${data.sourceStatus?.length || 0}개 원천을 먼저 표시합니다. 일시 제한 원천은 다시 불러오기로 재시도할 수 있습니다.` : `일부 미연동·권한 제한 원천 ${data.warnings.length}개는 제외했습니다. 연결된 원천 데이터는 모두 표시합니다.`}</div> : null}
+      {Boolean(data.warnings?.length) && <div className="granter-partial-warning">
+        {loadedSourceCount < sourceStatuses.length
+          ? `${loadedSourceCount}/${sourceStatuses.length}개 거래 원천을 불러왔습니다. 다시 불러오기로 재시도할 수 있습니다.`
+          : '거래 원천을 모두 불러왔습니다. 일부 자산 또는 분류 정보는 조회에 실패했습니다.'}
+      </div>}
       {!ledgerTab && <nav className="granter-subtabs" aria-label="Granter 장부 보기">{[['analytics','분류·그래프'],['transactions','전체 거래'],['tax','세금계산서'],['business','사업자번호']].map(([id, label]) => <button key={id} type="button" className={view === id ? 'active' : ''} onClick={() => setView(id)}>{label}{id === 'tax' ? <em>{data.taxInvoices?.length || 0}</em> : null}</button>)}</nav>}
 
       {view === 'analytics' && <>
         <div className="granter-kpis"><article><span>장부 포함 입금</span><b>{won(data.summary?.inAmount)}</b><small>{data.summary?.includedCount || 0}건 포함</small></article><article><span>장부 포함 출금</span><b>{won(data.summary?.outAmount)}</b><small>순액 {won(data.summary?.netAmount)}</small></article><article><span>계정과목 분류</span><b>{data.summary?.classifiedCount || 0}건</b><small>미분류 {data.summary?.unclassifiedCount || 0}건</small></article><article><span>집계 제외</span><b>{data.summary?.excludedCount || 0}건</b><small>원천 전체 {data.summary?.sourceCount || 0}건</small></article></div>
         <div className="granter-chart-grid wide"><MonthlyFlowChart groups={groups.months}/><HorizontalChart title="계정과목 계열" description="매출·원가·판관비·자산·부채 계열" groups={groups.categorySeries}/></div>
         <div className="granter-chart-grid"><HorizontalChart title="계정과목별" description="그랜터에 지정된 계정과목" groups={groups.categories} limit={12} onSelect={group => selectFilter('category', group.label)}/><HorizontalChart title="태그별" description="BOH·FOH 등 다중 운영 태그" groups={groups.tags} onSelect={group => selectFilter('tag', group.label)}/><HorizontalChart title="자산별" description="카드·통장·홈택스·정산 자산" groups={groups.assets} onSelect={group => selectFilter('asset', group.label)}/><HorizontalChart title="거래처별" description="사업자와 사용처 기준 상위 거래" groups={groups.contacts} onSelect={group => selectFilter('contact', group.label)}/><HorizontalChart title="사업자번호별" description="사업자등록번호 기준 거래 집계" groups={groups.businessNumbers} onSelect={group => selectFilter('businessNumber', group.key)}/><HorizontalChart title="원천별" description="카드·통장·세금계산서·현금영수증·정산" groups={groups.ticketTypes} limit={12} onSelect={group => selectFilter('ticketType', group.key)}/></div>
-        <div className="granter-source-status"><header><h4>연동 원천 상태</h4><span>{data.sourceStatus?.filter(item => item.status === 'loaded').length || 0}/{data.sourceStatus?.length || 0}개 연결</span></header><div>{data.sourceStatus?.map(item => <article key={item.ticketType} className={item.status}><span>{item.label}</span><b>{item.count.toLocaleString('ko-KR')}건</b><small>{item.status === 'loaded' ? '불러옴' : item.reason || '미연동'}</small></article>)}</div></div>
+        <div className="granter-source-status">
+          <header><h4>연동 원천 상태</h4><span>{loadedSourceCount}/{sourceStatuses.length}개 조회 완료</span></header>
+          <div>{sourceStatuses.map(item => <article key={item.ticketType} className={item.status}>
+            <span>{item.label}</span>
+            <b>{item.status === 'loaded' ? `${item.count.toLocaleString('ko-KR')}건` : '—'}</b>
+            <small>{item.status === 'loaded' ? '조회 완료' : item.reason || '조회 실패'}</small>
+          </article>)}</div>
+        </div>
       </>}
 
       {view === 'transactions' && <>
