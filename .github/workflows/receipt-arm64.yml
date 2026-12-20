@@ -1,0 +1,59 @@
+name: Receipt ARM64 checks
+
+on:
+  # The Mac mini checks a successful run for the exact main SHA, including
+  # merges that only change the web app. Never filter main pushes by path.
+  push:
+    branches:
+      - main
+      - '**/receipt-*'
+  pull_request:
+    branches: [main]
+    paths:
+      - services/timefit-ax/**
+      - .github/workflows/receipt-arm64.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  receipt-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/timefit-ax
+    steps:
+      - name: Check out the event commit without storing credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Compose and build the receipt image
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export TIMEFIT_AX_RECEIPT_IMAGE="timefit-ax-receipt:ci-$GITHUB_SHA"
+          TIMEFIT_AX_RECEIPT_ENV_FILE="$(mktemp "$RUNNER_TEMP/receipt-env.XXXXXXXX")"
+          export TIMEFIT_AX_RECEIPT_ENV_FILE
+          trap 'rm -f "$TIMEFIT_AX_RECEIPT_ENV_FILE"' EXIT
+          docker compose -f compose.same-host.yml config --quiet
+          docker build --pull --platform linux/arm64 \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/sh414lim/time-fit" \
+            --tag "$TIMEFIT_AX_RECEIPT_IMAGE" .
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' "$TIMEFIT_AX_RECEIPT_IMAGE")" = 'linux/arm64 node'
+
+      - name: Test the built service offline with synthetic receipts
+        run: |
+          set -euo pipefail
+          image="timefit-ax-receipt:ci-$GITHUB_SHA"
+          sandbox=(--rm --pull=never --platform linux/arm64 --network none --read-only
+            --cap-drop ALL --security-opt no-new-privileges:true
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777)
+          docker run "${sandbox[@]}" "$image" node -e 'require("sharp"); require("node:sqlite")'
+          docker run "${sandbox[@]}" \
+            --mount "type=bind,source=$PWD/server.test.mjs,target=/app/server.test.mjs,readonly" \
+            "$image" node --test server.test.mjs
