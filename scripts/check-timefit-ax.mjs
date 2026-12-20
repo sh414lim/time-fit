@@ -1,9 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { fetchRegistryReceipt } from '../services/timefit-ax/receipt-envelope.mjs';
+import { resolveReceiptRegistry } from '../server/api/_receipt-registry.js';
 import { axBaseUrl } from '../server/api/_timefit-ax.js';
 
-// GET only: never submits a receipt or invokes the analyzer.
+// The database lookup uses a read-only RPC. Only GET probes reach the worker.
 export async function checkTimefitAx({ env = process.env, fetchImpl = fetch } = {}) {
+  if ((env.TIMEFIT_AX_ROUTE_MODE ?? 'static') !== 'static') {
+    try {
+      await resolveReceiptRegistry(env, fetchImpl);
+      return { ok: true, code: 'TRANSPORT_OK', message: 'DB 주소와 영수증 서버 인증을 확인했습니다. 실제 영수증은 분석하지 않았습니다.' };
+    } catch {
+      return { ok: false, code: 'REGISTRY_UNAVAILABLE', message: 'DB 주소의 유효 시간과 영수증 서버 인증을 확인하세요.' };
+    }
+  }
   let base;
   try {
     base = axBaseUrl({ value: env.TIMEFIT_AX_URL || '', allowedHosts: env.TIMEFIT_AX_ALLOWED_HOSTS || '', nodeEnv: 'production' });
@@ -32,8 +42,47 @@ export async function checkTimefitAx({ env = process.env, fetchImpl = fetch } = 
   }
 }
 
+// No submit on 404 or 503. Firestore records may be absent from the new
+// SQLite volume. Only a confirmed lookup is counted; never print the payload.
+export async function checkSavedReceipt(requestId, { env = process.env, fetchImpl = fetch } = {}) {
+  if (typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{8,200}$/.test(requestId)) {
+    return { ok: false, code: 'INVALID_REQUEST_ID' };
+  }
+  try {
+    const base = await resolveReceiptRegistry(env, fetchImpl);
+    const response = await fetchRegistryReceipt(base, env.TIMEFIT_AX_TRANSPORT_KEY, {
+      lookup: true, payload: { requestId }, fetchImpl,
+    });
+    const data = await response.json();
+    if (response.status === 200 && data?.state === 'SUCCEEDED' &&
+        data.requestId === requestId && data.extraction && typeof data.extraction === 'object') {
+      return { ok: true, code: 'SAVED_RECEIPT_FOUND' };
+    }
+    if (response.status === 404 && data?.errorCode === 'not_found') return { ok: false, code: 'SAVED_RECEIPT_MISSING' };
+  } catch {
+    // Unavailable and unverified results both require operator review.
+  }
+  return { ok: false, code: 'SAVED_RECEIPT_UNCONFIRMED' };
+}
+
+async function run() {
+  if (process.argv.length === 2) return checkTimefitAx();
+  const invalid = { ok: false, code: 'READ_ONE_ID_FROM_PRIVATE_STDIN' };
+  if (process.argv.length !== 3 || process.argv[2] !== '--lookup' || process.stdin.isTTY) return invalid;
+  try {
+    let data = '';
+    for await (const chunk of process.stdin) {
+      data += chunk;
+      if (data.length > 202) return invalid;
+    }
+    return checkSavedReceipt(data.replace(/\r?\n$/, ''));
+  } catch {
+    return invalid;
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const result = await checkTimefitAx();
+  const result = await run();
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.ok ? 0 : 1;
 }

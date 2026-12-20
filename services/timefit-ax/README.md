@@ -5,14 +5,12 @@ This service implements the authenticated Timefit receipt contract used by the w
 - `GET /health` (`/healthz` remains available locally, but Cloud Run reserves some paths ending in `z`)
 - `POST /api/timefit/v1/receipt-sessions`
 - `GET /api/timefit/v1/receipt-sessions/{requestId}` for a read-only result lookup
-- `X-Timefit-Ax-Key` shared-secret authentication
+- Sealed, authenticated requests for rotating registry URLs and `X-Timefit-Ax-Key` for legacy static origins
 - public HTTPS image download with DNS/private-network, redirect, content-type, size and timeout checks
 - original image analysis by an image-capable LLM with a strict JSON schema (no OCR/rule fallback)
-- Firestore-backed `requestId` idempotency and conflict protection across Cloud Run instances
+- Persistent SQLite request IDs on the Mac mini volume. Legacy Cloud Run instances use Firestore, which does not automatically populate SQLite. Local unit tests default to memory.
 
-The production secret is stored in Google Secret Manager and injected into Cloud Run. Do not put it in this repository.
-
-The Cloud Run configuration sets `TIMEFIT_AX_IDEMPOTENCY_BACKEND=firestore`. Local development and unit tests default to the in-memory backend.
+Keep keys out of this repository. See [registry operation and recovery](../../docs/timefit-ax-operations.md) for the server-side settings and the read-only receipt check. The new worker must be deployed before turning on registry mode in the web app.
 
 ## Running next to the AX chat container
 
@@ -21,7 +19,7 @@ Deploy this service on the existing AX host as its own Compose project. Use a re
 1. Start the receipt service with `docker compose -f services/timefit-ax/compose.same-host.yml up -d receipt`. Compose applies one CPU of quota, a 512 MiB memory limit, and a persistent `receipt-state` volume. The service accepts one analysis at a time and up to 32 MiB of input across the receipt pages.
 2. Connect the existing Traefik proxy to the `timefit-ax-receipt-ingress` network and declare that network for the proxy in its deployment configuration so membership survives recreation. Keep the existing chat network. Install `traefik.receipt.yml` as a separate file in the proxy's watched directory. Its route uses the existing HTTPS ingress for receipt submission and request ID lookup. Update the `web` entry point or add a `Host` rule there when the host's proxy configuration requires it.
 3. Verify the receipt container's internal `/health`, the receipt route's rejection of unauthenticated requests, and one authorized upload with an expected extraction. Hold an authenticated chat socket open, stop and start only `receipt`, and verify that chat continues. Read the saved result via GET, then resend the same request ID with a fresh signed URL and check the returned result and the single `timefit_ax_dispatched` event.
-4. Reconcile processing runs at the previous address before switching to the same-host route. Update `TIMEFIT_AX_URL`, `TIMEFIT_AX_ALLOWED_HOSTS` and `TIMEFIT_AX_TRANSPORT_KEY` in the TimeFit backend and set `TIMEFIT_AX_DURABLE_RECEIPTS=1`. Verify the normal TimeFit upload and review flow against this environment. For a rollback, use the previous verified address and disable the same-host setting. Preserve the receipt volume and review unfinished requests before sending them to another processor.
+4. Reconcile processing runs at the previous address before switching to the same-host route. Set the backend receipt key and enable `TIMEFIT_AX_DURABLE_RECEIPTS=1` after checking persistent storage. For registry mode configure `TIMEFIT_AX_ROUTE_MODE` and `TIMEFIT_AX_REGISTRY_ENVIRONMENT`. Only static mode requires `TIMEFIT_AX_URL` and `TIMEFIT_AX_ALLOWED_HOSTS`. Verify the normal TimeFit upload and review flow against this environment. For a rollback, use the previous verified address and disable the same-host setting. Preserve the receipt volume and review unfinished requests before sending them to another processor.
 
 The Compose service uses SQLite on a local Docker volume. Receipt identity includes organization, document, and ordered image bytes. A completed request replays its saved result after a restart, including when Storage reissues a signed URL. A request interrupted after dispatch eventually enters `receipt_outcome_unknown` and requires review. Backpressure and transport recovery reuse the existing TimeFit run ID. Keep the volume with its WAL files when snapshotting it, or back it up with SQLite's online backup API. The Compose health check confirms liveness. An authorized receipt is needed to verify Storage and model access.
 
@@ -33,7 +31,7 @@ The default `TIMEFIT_AX_LLM_BACKEND=openai` requires `LLM_API_KEY` and an explic
 
 Alternatively, `TIMEFIT_AX_LLM_BACKEND=codex` uses an authenticated Codex CLI installation (`CODEX_CLI_BIN`, optional `TIMEFIT_AX_CODEX_MODEL`). The provided Node Docker image does **not** bundle the CLI or its authentication: provision those separately if choosing this backend. Each invocation uses an isolated temporary directory, image attachments, a read-only sandbox, and the same output schema. Temporary files are removed afterward.
 
-Deploy the updated AX service first, test an authenticated request with a fresh request ID, and verify `provider` is `openai_image` or `codex_image` and `model` is present. `/health` checks HTTP liveness only, not model credentials. Then deploy the web changes with the same `TIMEFIT_AX_TRANSPORT_KEY` and correct HTTPS `TIMEFIT_AX_URL`/`TIMEFIT_AX_ALLOWED_HOSTS`. Older services without the explicit LLM contract are deliberately rejected. Do not reuse an old cached request ID when verifying the rollout.
+Deploy the updated AX service first, test an authenticated request with a fresh request ID, and verify `provider` is `openai_image` or `codex_image` and `model` is present. `/health` checks HTTP liveness only, not model credentials. Then deploy the web changes with the same `TIMEFIT_AX_TRANSPORT_KEY` and the reviewed routing mode. Older services without the explicit LLM contract are deliberately rejected. Do not reuse an old cached request ID when verifying the rollout.
 
 The web application keeps unknown numeric values null, requires incomplete or arithmetically inconsistent invoice lines to be reviewed, and displays only the latest extraction's line items. Historical extractions are retained. Previously incorrect records are not automatically rewritten; reprocess them after deployment and verify their new extraction before approving expenses.
 

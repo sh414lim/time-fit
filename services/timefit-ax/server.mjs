@@ -6,6 +6,7 @@ import net from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { analyzeWithLlm, analyzeWithCodex } from './receipt-llm.mjs';
 import { prepareReceiptFrames } from './receipt-images.mjs';
+import { createReceiptReceiver } from './receipt-envelope.mjs';
 import { createSqliteIdempotencyStore } from './sqlite-idempotency.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -23,7 +24,7 @@ const REQUEST_ID = /^[A-Za-z0-9:_-]{8,200}$/;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/tiff', 'application/pdf']);
 
 const json = (res, status, body) => {
-  const data = JSON.stringify(body);
+  const data = JSON.stringify(res.sealReceipt ? res.sealReceipt(status, body) : body);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(data), 'Cache-Control': 'no-store' });
   res.end(data);
 };
@@ -44,12 +45,12 @@ const privateIp = address => {
   return address.startsWith('::ffff:') && privateIp(address.slice(7));
 };
 
-const readBody = req => new Promise((resolve, reject) => {
+const readBody = (req, limit = MAX_BODY_BYTES) => new Promise((resolve, reject) => {
   const chunks = [];
   let size = 0;
   req.on('data', chunk => {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
       reject(Object.assign(new Error('request_too_large'), { status: 413 }));
       req.destroy();
       return;
@@ -437,6 +438,7 @@ export function createTimefitAxServer({
 } = {}) {
   if (!transportKey || transportKey.length < 32) throw new Error('TIMEFIT_AX_TRANSPORT_KEY must contain at least 32 characters');
   if (imageOrigin && (!imageOrigin.startsWith('https://') || new URL(imageOrigin).origin !== imageOrigin)) throw new Error('timefit_ax_image_origin_invalid');
+  const receive = createReceiptReceiver(transportKey);
   const durable = typeof idempotencyStore.beginDispatch === 'function';
   let busy = false;
   let closeWhenIdle = false;
@@ -445,8 +447,19 @@ export function createTimefitAxServer({
     const isLookup = req.method === 'GET' && req.url.startsWith(RECEIPT_LOOKUP_PREFIX);
     const isAnalysis = req.method === 'POST' && req.url === RECEIPT_SESSIONS_PATH;
     if (!isLookup && !isAnalysis) return json(res, 404, { state: 'FAILED', errorCode: 'not_found' });
-    if (!safeEqual(req.headers['x-timefit-ax-key'], transportKey)) return json(res, 401, { state: 'FAILED', errorCode: 'unauthorized' });
-    if (isLookup) return lookupReceipt(res, idempotencyStore, req.url.slice(RECEIPT_LOOKUP_PREFIX.length));
+    let sealedInput;
+    if (req.headers['x-timefit-ax-envelope'] !== undefined || req.headers['x-timefit-ax-origin'] !== undefined) {
+      try {
+        const result = receive(req, isAnalysis ? await readBody(req, 88 * 1024) : null);
+        sealedInput = result.payload;
+        res.sealReceipt = result.reply;
+      } catch {
+        return json(res, 401, { state: 'FAILED', errorCode: 'unauthorized' });
+      }
+    } else if (!safeEqual(req.headers['x-timefit-ax-key'], transportKey)) {
+      return json(res, 401, { state: 'FAILED', errorCode: 'unauthorized' });
+    }
+    if (isLookup) return lookupReceipt(res, idempotencyStore, sealedInput?.requestId ?? req.url.slice(RECEIPT_LOOKUP_PREFIX.length));
     if (durable && busy) return json(res, 503, { state: 'FAILED', errorCode: 'receipt_worker_busy' });
     if (durable) busy = true;
     const signal = durable ? AbortSignal.timeout(REQUEST_DEADLINE_MS) : undefined;
@@ -455,7 +468,7 @@ export function createTimefitAxServer({
     let fingerprint;
     let dispatched = false;
     try {
-      input = validateReceiptRequest(await readBody(req));
+      input = validateReceiptRequest(sealedInput ?? await readBody(req));
       if (imageOrigin && input.imageUrls.some(value => {
         const url = new URL(value);
         return url.origin !== imageOrigin || !url.pathname.startsWith('/storage/v1/object/sign/timefit-finance-documents/');
