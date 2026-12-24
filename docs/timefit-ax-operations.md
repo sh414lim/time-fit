@@ -1,6 +1,14 @@
 # TimeFit AX 운영 복구
 
 웹/API는 Vercel, 업무 DB와 분석용 원본은 Supabase, 원본 백업은 Google Drive에 있다.
+
+## Mac mini 영수증 운영 연결
+
+1. 검증한 ARM64 영수증 이미지를 `timefit-ax-receipt-production` Compose 프로젝트에서 기동한다. `compose.same-host.yml`과 `compose.receipt-production.yml`을 사용해 영수증 전용 네트워크를 연결한다. `TIMEFIT_AX_RECEIPT_NETWORK`에는 미리 생성한 운영 네트워크 이름을 지정한다. 한 프로세스만 동일한 SQLite 볼륨을 마운트한다.
+2. 영수증 전용 TLS 노드와 `services/timefit-ax/Caddyfile.receipt`를 사용한다. Caddy는 TLS 노드와 네트워크 네임스페이스를 공유하고 해당 노드 내부의 루프백 18081에서만 수신한다. TLS 노드는 영수증 전용 Docker 네트워크에서 `timefit-ax-receipt:8080`에 연결할 수 있어야 한다. `TIMEFIT_RECEIPT_PUBLIC_HOST`에는 TLS 인증서와 일치하는 영수증 호스트를 넣는다. TLS 공개 경로에서 health, 인증된 문서 조회, 분석 요청을 점검한다.
+3. TimeFit 웹에는 서버 전용 비밀 `TIMEFIT_AX_RECEIPT_CONNECTION` 한 개를 운영 배포에 설정한다. JSON의 `origin`은 경로·포트가 없는 전용 HTTPS 원점이고, `transportKey`는 Mac mini 워커의 `TIMEFIT_AX_TRANSPORT_KEY`와 같은 32자 이상 URL 안전 문자열이다. 이 설정이 없을 때는 기존 연결을 유지한다. 설정이 잘못되면 분석을 중단한다.
+4. 현재 Vercel 운영 배포 ID와 기존 처리 요청 상태를 기록한다. 이전 서버로 전송된 미확정 요청은 전환 전에 확인한다. 영수증 전용 주소의 상태 200, 무인증 401, 인증된 임의 ID 조회 404와 승인된 시험 사업장의 실제 동작을 확인한 배포를 승격한다. 합성 영수증은 시험 사업장에서만 사용한다.
+5. 전환 뒤 기존 증빙 열람과 시험 자료의 추출·원본·지출 연결을 확인한다. 동일 요청 ID의 결과를 조회하고 추가 모델 처리와 중복 저장이 없는지 확인한다. 문제가 생기면 기록해 둔 웹 배포를 복구하고 두 영수증 서버의 데이터와 요청 상태를 보존한다.
 현재 AX는 Mac의 Java 서버(8351)이며 Codex CLI를 실행한다. AX 분석 기록은 로컬 H2 DB에 저장된다.
 Docker의 `timefit-ax-cloudflared`는 AX로 연결하는 독립 Quick Tunnel이다. 이 구성은 Caddy를 거치지 않으므로 URL에 `/timefit-ax`를 붙이지 않는다.
 공용 Caddy 터널을 사용하는 다른 배포에서만 `/timefit-ax` 접두사를 사용한다.

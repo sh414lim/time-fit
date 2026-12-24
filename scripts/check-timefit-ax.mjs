@@ -1,20 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { axBaseUrl } from '../server/api/_timefit-ax.js';
+import { resolveTimefitAxConnection } from '../server/api/_timefit-ax.js';
 
 // GET only: never submits a receipt or invokes the analyzer.
 export async function checkTimefitAx({ env = process.env, fetchImpl = fetch } = {}) {
-  let base;
+  let connection;
   try {
-    base = axBaseUrl({ value: env.TIMEFIT_AX_URL || '', allowedHosts: env.TIMEFIT_AX_ALLOWED_HOSTS || '', nodeEnv: 'production' });
+    connection = resolveTimefitAxConnection(env, 'production');
   } catch {
     return { ok: false, code: 'CONFIG_URL', message: '운영 HTTPS 주소와 정확한 허용 호스트를 확인하세요.' };
   }
-  const key = env.TIMEFIT_AX_TRANSPORT_KEY;
+  const { baseUrl, transportKey: key } = connection;
   if (!key || key.trim().length < 32 || key !== key.trim()) {
     return { ok: false, code: 'CONFIG_KEY', message: '앞뒤 공백 없는 32자 이상의 AX 공유키가 필요합니다.' };
   }
-  const url = `${base}/api/timefit/v1/receipt-sessions/healthcheck-${randomUUID()}`;
+  const url = `${baseUrl}/api/timefit/v1/receipt-sessions/healthcheck-${randomUUID()}`;
   const request = async headers => {
     const response = await fetchImpl(url, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(10000) });
     await response.body?.cancel();

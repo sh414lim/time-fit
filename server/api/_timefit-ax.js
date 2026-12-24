@@ -48,6 +48,31 @@ export function axBaseUrl({ value = process.env.TIMEFIT_AX_URL, nodeEnv = proces
 
 export const resolveTimefitAxUrl = () => axBaseUrl();
 
+export function resolveTimefitAxConnection(env = process.env, nodeEnv = env.NODE_ENV) {
+  if (env.TIMEFIT_AX_RECEIPT_CONNECTION === undefined) {
+    return {
+      baseUrl: axBaseUrl({ value: env.TIMEFIT_AX_URL ?? '', allowedHosts: env.TIMEFIT_AX_ALLOWED_HOSTS ?? '', nodeEnv }),
+      transportKey: env.TIMEFIT_AX_TRANSPORT_KEY,
+    };
+  }
+
+  // Keep the dedicated origin and its credential together. A broken override
+  // must fail before a receipt or key can be sent to the old worker.
+  try {
+    const { origin, transportKey } = JSON.parse(env.TIMEFIT_AX_RECEIPT_CONNECTION);
+    const url = new URL(origin);
+    if (origin !== url.origin || url.protocol !== 'https:' || url.port ||
+        !url.hostname.includes('.') || isIP(url.hostname) ||
+        /\.(?:local|localhost)\.?$/.test(url.hostname) ||
+        typeof transportKey !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(transportKey)) {
+      throw new Error('invalid_connection');
+    }
+    return { baseUrl: url.origin, transportKey };
+  } catch {
+    throw new Error('timefit_ax_receipt_connection_invalid');
+  }
+}
+
 export function normalizeImageUrls(input, { nodeEnv = process.env.NODE_ENV } = {}) {
   const values = Array.isArray(input?.imageUrls) ? input.imageUrls : input?.imageUrl ? [input.imageUrl] : [];
   if (!values.length || values.length > 20) throw new Error('receipt_image_urls_invalid');
@@ -74,8 +99,16 @@ export function axTimeout(value = process.env.TIMEFIT_AX_REQUEST_TIMEOUT_MS) {
   return timeout;
 }
 
-export function timefitAxConfigured() {
-  return Boolean(process.env.TIMEFIT_AX_URL && process.env.TIMEFIT_AX_ALLOWED_HOSTS && process.env.TIMEFIT_AX_TRANSPORT_KEY?.length >= 32);
+export function timefitAxConfigured(env = process.env) {
+  if (env.TIMEFIT_AX_RECEIPT_CONNECTION === undefined) {
+    return Boolean(env.TIMEFIT_AX_URL && env.TIMEFIT_AX_ALLOWED_HOSTS && env.TIMEFIT_AX_TRANSPORT_KEY?.length >= 32);
+  }
+  try {
+    resolveTimefitAxConnection(env);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function encodedStoragePath(path) {
@@ -179,17 +212,18 @@ async function readAxPayload(response) {
 export async function extractReceiptWithTimefitAx({ organizationId, documentId, runId, requestId: suppliedRequestId, storagePaths }) {
   if (!timefitAxConfigured()) throw new Error('timefit_ax_not_configured');
   if (!Array.isArray(storagePaths) || !storagePaths.length || storagePaths.length > 20) throw new Error('timefit_ax_images_invalid');
+  const { baseUrl, transportKey } = resolveTimefitAxConnection();
   const imageUrls = [];
   for (const storagePath of storagePaths) imageUrls.push(await createTimefitAxSignedUrl(storagePath));
   const requestId = normalizedRequestId(suppliedRequestId || `receipt:${documentId}:${runId}`, documentId);
-  const url = `${resolveTimefitAxUrl()}/api/timefit/v1/receipt-sessions`;
+  const url = `${baseUrl}/api/timefit/v1/receipt-sessions`;
   const timeout = axTimeout();
   const durable = process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1';
   let response;
   try {
     response = await fetch(url, {
       method: 'POST', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', 'X-Timefit-Ax-Key': process.env.TIMEFIT_AX_TRANSPORT_KEY },
+      headers: { 'Content-Type': 'application/json', 'X-Timefit-Ax-Key': transportKey },
       body: JSON.stringify({ requestId, organizationId, documentId, imageUrls }),
       signal: AbortSignal.timeout(timeout),
     });
