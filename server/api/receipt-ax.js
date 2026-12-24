@@ -1,5 +1,5 @@
 import { authorizeFinance, authorizeOrganizationMember, canAccessFinanceCostCenter, financeError, financeRest, financeServerConfigured, methodNotAllowed } from './_finance-server.js';
-import { extractReceiptWithTimefitAx, isUnconfirmedReceiptOutcome, normalizedRequestId, RECEIPT_OUTCOME_UNKNOWN, RECEIPT_OUTCOME_UNKNOWN_MESSAGE } from './_timefit-ax.js';
+import { extractReceiptWithTimefitAx, isUnconfirmedReceiptOutcome, normalizedRequestId, RECEIPT_OUTCOME_UNKNOWN, RECEIPT_OUTCOME_UNKNOWN_MESSAGE, timefitAxConfigured } from './_timefit-ax.js';
 import { restoreReceiptConfirmation } from '../domain/receipt-confirmation.js';
 import { receiptValidation } from '../domain/receipt-validation.js';
 
@@ -23,8 +23,8 @@ async function authorizeDocument(req, document) {
 export default async function handler(req, res) {
   if (req.method !== 'POST') return methodNotAllowed(res);
   if (!financeServerConfigured()) return res.status(503).json({ ok: false, error: 'Supabase 서버 설정이 필요합니다.' });
-  if (!process.env.TIMEFIT_AX_TRANSPORT_KEY || process.env.TIMEFIT_AX_TRANSPORT_KEY.length < 32) {
-    return res.status(503).json({ ok: false, error: 'Timefit AX 공유키 설정이 필요합니다.' });
+  if (!timefitAxConfigured()) {
+    return res.status(503).json({ ok: false, error: 'Timefit AX 연결 설정이 필요합니다.' });
   }
   const organizationId = String(req.body?.organizationId || '');
   const documentId = String(req.body?.documentId || '');
