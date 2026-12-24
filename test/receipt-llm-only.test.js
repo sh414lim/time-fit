@@ -15,7 +15,7 @@ const receipt={documentType:'invoice',merchantName:'테스트 공급자',recipie
   {name:'치커리',quantity:0.5,unitPrice:4500,amount:2250},
   {name:'적양파',quantity:2,unitPrice:1500,amount:3000},
 ].map(item => ({ ...item, unit:null, supplyAmount:null, vatAmount:null }))};
-test('images, not OCR text, are sent with a strict schema and store disabled',async()=>{
+test('image extraction uses a strict schema and disables response storage',async()=>{
   let request;
   const frames = [
     {content:Buffer.from('image-fixture'),contentType:'image/jpeg',pageNumber:1,region:'full'},
@@ -26,10 +26,33 @@ test('images, not OCR text, are sent with a strict schema and store disabled',as
     return Response.json({status:'completed',model:'actual-model',output:[{content:[{type:'output_text',text:JSON.stringify(receipt)}]}]});
   }});
   assert.equal(request.input[0].content[0].type,'input_image');
+  assert.deepEqual(request.input[0].content.map(part => part.type), ['input_image', 'input_image']);
   assert.match(request.input[0].content[0].image_url,/^data:image\/jpeg;base64,/);
   assert.match(request.instructions,/2번째 이미지 · 1페이지 · 동일 페이지 오른쪽 상호 칸 확대/);
+  assert.match(request.instructions,/값은 null로 두고 fieldIssues에 필드, 페이지, 표 내 위치, 품목 순번과 이유/);
   assert.equal(request.store,false);assert.equal(request.text.format.strict,true);
   assert.equal(result.provider,'openai_image');assert.equal(result.model,'actual-model');
+  assert.equal(result.promptVersion,'receipt-image-v3.7');
+});
+
+test('an available company name reading accompanies the source image as comparison data', async () => {
+  const frames = [
+    { content: Buffer.from('full-view'), contentType: 'image/jpeg', pageNumber: 1, region: 'full' },
+    { content: Buffer.from('header-view'), contentType: 'image/jpeg', pageNumber: 1, region: 'upper_right',
+      recipientNameCandidate: '주식회사테스트상호' },
+  ];
+  await analyzeWithLlm(frames, { apiKey: 'test', model: 'test', fetchImpl: async (url, options) => {
+    const request = JSON.parse(options.body);
+    assert.match(request.instructions, /공급받는자 상호 칸을 직접 확인/);
+    assert.match(request.instructions, /상호와 각 품목명을 글자 단위로 다시 판독/);
+    assert.match(request.instructions, /초성의 획 수.*중성의 가로획 유무/);
+    assert.match(request.instructions, /모음의 세로획 왼쪽에 붙은 짧은 가로획/);
+    assert.ok(!request.instructions.includes('주식회사테스트상호'));
+    const { content } = request.input[0];
+    assert.deepEqual(content.map(part => part.type), ['input_image', 'input_image', 'input_text']);
+    assert.deepEqual(JSON.parse(content[2].text), { recipientNameCandidate: '주식회사테스트상호', imageNumber: 2 });
+    return Response.json({ status: 'completed', output: [{ content: [{ type: 'output_text', text: JSON.stringify(receipt) }] }] });
+  } });
 });
 test('missing configuration, incomplete output, refusal and malformed schema fail closed',async()=>{
   await assert.rejects(analyzeWithLlm([],{apiKey:'',model:''}),/not_configured/);

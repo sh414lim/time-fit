@@ -44,7 +44,28 @@ async function chooseRotation(sharp, preview, signal) {
   return candidate >= Math.max(20, original * 1.25) ? angle : 0;
 }
 
-async function detailFrames(sharp, image, width, height) {
+function findRecipientNameCandidate(tsv) {
+  const lines = new Map();
+  for (const row of tsv.split('\n')) {
+    const [level, , block, paragraph, line, , , , , , confidence, word] = row.split('\t');
+    if (level !== '5' || !word) continue;
+    const key = [block, paragraph, line].join('/');
+    const reading = lines.get(key) || { text: '', confidence: 100 };
+    reading.text += word;
+    reading.confidence = Math.min(reading.confidence, Number(confidence));
+    lines.set(key, reading);
+  }
+  const candidates = new Set();
+  for (const reading of lines.values()) {
+    const name = reading.text.normalize('NFKC');
+    if (reading.confidence >= 75 && /^(?:주식회사|유한(?:책임)?회사|\(주\))[가-힣]{2,20}$/u.test(name)) {
+      candidates.add(name);
+    }
+  }
+  return candidates.size === 1 ? candidates.values().next().value : null;
+}
+
+async function detailFrames(sharp, image, width, height, signal) {
   const crops = [
     { region: 'upper_left', left: 0, top: 0, width: 0.58, height: 0.68 },
     { region: 'upper_right', left: 0.46, top: 0.08, width: 0.52, height: 0.42 },
@@ -57,6 +78,19 @@ async function detailFrames(sharp, image, width, height) {
       .sharpen()
       .jpeg({ quality: 94, chromaSubsampling: '4:4:4' }).toBuffer();
     frames.push({ content, contentType: 'image/jpeg', pageNumber: 1, region: crop.region });
+  }
+  if (width > height) {
+    const header = frames.find(frame => frame.region === 'upper_right');
+    const readingSignal = signal ?? AbortSignal.timeout(2 * OCR_TIMEOUT_MS);
+    const tsv = await tesseract(header.content, ['-l', 'kor+eng', '--psm', '11', 'tsv'], readingSignal);
+    const candidate = findRecipientNameCandidate(tsv);
+    if (candidate && !readingSignal.aborted) {
+      const heading = await sharp(image)
+        .extract({ left: 0, top: 0, width, height: Math.floor(height * 0.37) })
+        .resize({ width: 2600, withoutEnlargement: true }).jpeg().toBuffer();
+      const labels = (await tesseract(heading, ['-l', 'kor+eng', '--psm', '11'], readingSignal)).replace(/[^가-힣]/g, '');
+      if (labels.includes('판매계산서') && labels.includes('출고일자')) header.recipientNameCandidate = candidate;
+    }
   }
   return frames;
 }
@@ -88,7 +122,7 @@ export async function prepareReceiptFrames(images, { signal } = {}) {
     frames.push({ content: rendered.data, contentType: 'image/jpeg', pageNumber, region: 'full' });
     pages.push({ pageNumber, rotation, width, height });
     if (images.length === 1 && Math.min(width, height) >= 800) {
-      frames.push(...await detailFrames(sharp, rendered.data, width, height));
+      frames.push(...await detailFrames(sharp, rendered.data, width, height, signal));
     }
   }
   return { frames, pages };
