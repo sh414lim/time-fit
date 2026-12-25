@@ -158,3 +158,35 @@ test('historical request checks use only GET and never submit missing or unconfi
   assert.equal(results[6].code, 'SAVED_RECEIPT_UNCONFIRMED');
   assert.ok(!JSON.stringify(results).includes('receipt:document'));
 });
+
+test('a dedicated fixed connection keeps dispatch and saved-result lookup on its own worker', async t => {
+  const fixed = { origin: 'https://receipts.example.com', transportKey: 'fixed-fixture-key-'.repeat(3) };
+  const options = { ...env, TIMEFIT_AX_RECEIPT_CONNECTION: JSON.stringify(fixed) };
+  for (const [name, value] of Object.entries(options)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+  }
+  const requestId = 'receipt:fixture-doc:fixture-run';
+  const calls = [];
+  const stored = { requestId, state: 'SUCCEEDED', extraction: { merchantName: 'fixture', totalAmount: 3000 }, provider: 'openai_image', model: 'fixture' };
+  const fetchImpl = async (url, init) => {
+    if (url.startsWith(`${env.SUPABASE_URL}/storage/v1/`)) return Response.json({ signedURL: '/object/sign/fixture.png?token=fixture' });
+    assert.equal(new URL(url).origin, fixed.origin);
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers['X-Timefit-Ax-Envelope'], undefined);
+    calls.push(init.method);
+    if (url.includes('/healthcheck-')) return new Response(null, { status: init.headers['X-Timefit-Ax-Key'] ? 404 : 401 });
+    assert.equal(init.headers['X-Timefit-Ax-Key'], fixed.transportKey);
+    if (init.method === 'POST') assert.equal(JSON.parse(init.body).requestId, requestId);
+    else assert.ok(url.endsWith(`/${encodeURIComponent(requestId)}`));
+    return Response.json(stored);
+  };
+  t.mock.method(globalThis, 'fetch', fetchImpl);
+  assert.equal(resolveTimefitAxUrl(), fixed.origin);
+  assert.equal((await checkTimefitAx({ env: options })).code, 'TRANSPORT_OK');
+  const result = await extractReceiptWithTimefitAx({ organizationId: 'fixture-org', documentId: 'fixture-doc', requestId, storagePaths: ['fixture.png'] });
+  assert.equal(result.requestId, requestId);
+  assert.deepEqual(await checkSavedReceipt(requestId, { env: options }), { ok: true, code: 'SAVED_RECEIPT_FOUND' });
+  assert.deepEqual(calls, ['GET', 'GET', 'POST', 'GET']);
+});

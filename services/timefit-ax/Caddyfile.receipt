@@ -1,0 +1,42 @@
+{
+	admin off
+	auto_https off
+}
+
+:18081 {
+	bind 127.0.0.1
+
+	route {
+		@wrongHost not host {$TIMEFIT_RECEIPT_PUBLIC_HOST}
+		respond @wrongHost 404
+
+		@health {
+			method GET
+			path /health
+		}
+		@lookup {
+			method GET
+			path /api/timefit/v1/receipt-sessions/*
+		}
+		@analyse {
+			method POST
+			path /api/timefit/v1/receipt-sessions
+		}
+
+		handle @health {
+			reverse_proxy timefit-ax-receipt:8080
+		}
+		handle @lookup {
+			reverse_proxy timefit-ax-receipt:8080
+		}
+		handle @analyse {
+			request_body {
+				max_size 64KiB
+			}
+			reverse_proxy timefit-ax-receipt:8080
+		}
+		handle {
+			respond 404
+		}
+	}
+}

@@ -2,11 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { fetchRegistryReceipt } from '../services/timefit-ax/receipt-envelope.mjs';
 import { resolveReceiptRegistry } from '../server/api/_receipt-registry.js';
-import { axBaseUrl } from '../server/api/_timefit-ax.js';
+import { resolveTimefitAxConnection, timefitAxRouteMode } from '../server/api/_timefit-ax.js';
+
+function fixedReceiptGet(baseUrl, requestId, headers, fetchImpl) {
+  const url = `${baseUrl}/api/timefit/v1/receipt-sessions/${encodeURIComponent(requestId)}`;
+  return fetchImpl(url, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(10000) });
+}
 
 // The database lookup uses a read-only RPC. Only GET probes reach the worker.
 export async function checkTimefitAx({ env = process.env, fetchImpl = fetch } = {}) {
-  if ((env.TIMEFIT_AX_ROUTE_MODE ?? 'static') !== 'static') {
+  if (timefitAxRouteMode(env) !== 'static') {
     try {
       await resolveReceiptRegistry(env, fetchImpl);
       return { ok: true, code: 'TRANSPORT_OK', message: 'DB 주소와 영수증 서버 인증을 확인했습니다. 실제 영수증은 분석하지 않았습니다.' };
@@ -14,19 +19,19 @@ export async function checkTimefitAx({ env = process.env, fetchImpl = fetch } = 
       return { ok: false, code: 'REGISTRY_UNAVAILABLE', message: 'DB 주소의 유효 시간과 영수증 서버 인증을 확인하세요.' };
     }
   }
-  let base;
+  let connection;
   try {
-    base = axBaseUrl({ value: env.TIMEFIT_AX_URL || '', allowedHosts: env.TIMEFIT_AX_ALLOWED_HOSTS || '', nodeEnv: 'production' });
+    connection = resolveTimefitAxConnection(env, 'production');
   } catch {
     return { ok: false, code: 'CONFIG_URL', message: '운영 HTTPS 주소와 정확한 허용 호스트를 확인하세요.' };
   }
-  const key = env.TIMEFIT_AX_TRANSPORT_KEY;
+  const { baseUrl, transportKey: key } = connection;
   if (!key || key.trim().length < 32 || key !== key.trim()) {
     return { ok: false, code: 'CONFIG_KEY', message: '앞뒤 공백 없는 32자 이상의 AX 공유키가 필요합니다.' };
   }
-  const url = `${base}/api/timefit/v1/receipt-sessions/healthcheck-${randomUUID()}`;
+  const id = `healthcheck-${randomUUID()}`;
   const request = async headers => {
-    const response = await fetchImpl(url, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const response = await fixedReceiptGet(baseUrl, id, headers, fetchImpl);
     await response.body?.cancel();
     return response.status;
   };
@@ -49,10 +54,19 @@ export async function checkSavedReceipt(requestId, { env = process.env, fetchImp
     return { ok: false, code: 'INVALID_REQUEST_ID' };
   }
   try {
-    const base = await resolveReceiptRegistry(env, fetchImpl);
-    const response = await fetchRegistryReceipt(base, env.TIMEFIT_AX_TRANSPORT_KEY, {
-      lookup: true, payload: { requestId }, fetchImpl,
-    });
+    let response;
+    if (timefitAxRouteMode(env) === 'registry') {
+      const baseUrl = await resolveReceiptRegistry(env, fetchImpl);
+      response = await fetchRegistryReceipt(baseUrl, env.TIMEFIT_AX_TRANSPORT_KEY, {
+        lookup: true, payload: { requestId }, fetchImpl,
+      });
+    } else {
+      const { baseUrl, transportKey } = resolveTimefitAxConnection(env, 'production');
+      if (!transportKey || transportKey.trim().length < 32 || transportKey !== transportKey.trim()) {
+        return { ok: false, code: 'SAVED_RECEIPT_UNCONFIRMED' };
+      }
+      response = await fixedReceiptGet(baseUrl, requestId, { 'X-Timefit-Ax-Key': transportKey }, fetchImpl);
+    }
     const data = await response.json();
     if (response.status === 200 && data?.state === 'SUCCEEDED' &&
         data.requestId === requestId && data.extraction && typeof data.extraction === 'object') {

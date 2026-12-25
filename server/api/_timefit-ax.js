@@ -48,9 +48,36 @@ export function axBaseUrl({ value = process.env.TIMEFIT_AX_URL, nodeEnv = proces
   return url.toString().replace(/\/$/, '');
 }
 
-export function resolveTimefitAxUrl() {
-  if ((process.env.TIMEFIT_AX_ROUTE_MODE ?? 'static') !== 'static') throw new Error('timefit_ax_static_route_disabled');
-  return axBaseUrl();
+export function timefitAxRouteMode(env = process.env) {
+  return env.TIMEFIT_AX_RECEIPT_CONNECTION !== undefined ? 'static' : (env.TIMEFIT_AX_ROUTE_MODE ?? 'static');
+}
+
+export const resolveTimefitAxUrl = () => resolveTimefitAxConnection().baseUrl;
+
+export function resolveTimefitAxConnection(env = process.env, nodeEnv = env.NODE_ENV) {
+  if (timefitAxRouteMode(env) !== 'static') throw new Error('timefit_ax_static_route_disabled');
+  if (env.TIMEFIT_AX_RECEIPT_CONNECTION === undefined) {
+    return {
+      baseUrl: axBaseUrl({ value: env.TIMEFIT_AX_URL ?? '', allowedHosts: env.TIMEFIT_AX_ALLOWED_HOSTS ?? '', nodeEnv }),
+      transportKey: env.TIMEFIT_AX_TRANSPORT_KEY,
+    };
+  }
+
+  // Keep the dedicated origin and its credential together. A broken override
+  // must fail before a receipt or key can be sent to the old worker.
+  try {
+    const { origin, transportKey } = JSON.parse(env.TIMEFIT_AX_RECEIPT_CONNECTION);
+    const url = new URL(origin);
+    if (origin !== url.origin || url.protocol !== 'https:' || url.port ||
+        !url.hostname.includes('.') || isIP(url.hostname) ||
+        /\.(?:local|localhost)\.?$/.test(url.hostname) ||
+        typeof transportKey !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(transportKey)) {
+      throw new Error('invalid_connection');
+    }
+    return { baseUrl: url.origin, transportKey };
+  } catch {
+    throw new Error('timefit_ax_receipt_connection_invalid');
+  }
 }
 
 export function normalizeImageUrls(input, { nodeEnv = process.env.NODE_ENV } = {}) {
@@ -79,9 +106,17 @@ export function axTimeout(value = process.env.TIMEFIT_AX_REQUEST_TIMEOUT_MS) {
   return timeout;
 }
 
-export function timefitAxConfigured() {
-  if ((process.env.TIMEFIT_AX_ROUTE_MODE ?? 'static') !== 'static') return registryConfigured(process.env);
-  return Boolean(process.env.TIMEFIT_AX_URL && process.env.TIMEFIT_AX_ALLOWED_HOSTS && process.env.TIMEFIT_AX_TRANSPORT_KEY?.length >= 32);
+export function timefitAxConfigured(env = process.env) {
+  if (timefitAxRouteMode(env) !== 'static') return registryConfigured(env);
+  if (env.TIMEFIT_AX_RECEIPT_CONNECTION === undefined) {
+    return Boolean(env.TIMEFIT_AX_URL && env.TIMEFIT_AX_ALLOWED_HOSTS && env.TIMEFIT_AX_TRANSPORT_KEY?.length >= 32);
+  }
+  try {
+    resolveTimefitAxConnection(env);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function encodedStoragePath(path) {
@@ -190,16 +225,18 @@ export async function extractReceiptWithTimefitAx({ organizationId, documentId, 
   const requestId = normalizedRequestId(suppliedRequestId || `receipt:${documentId}:${runId}`, documentId);
   const timeout = axTimeout();
   const durable = process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1';
-  const registry = process.env.TIMEFIT_AX_ROUTE_MODE === 'registry';
-  const base = registry ? await resolveReceiptRegistry() : resolveTimefitAxUrl();
+  const registry = timefitAxRouteMode() === 'registry';
+  const { baseUrl, transportKey } = registry
+    ? { baseUrl: await resolveReceiptRegistry(), transportKey: process.env.TIMEFIT_AX_TRANSPORT_KEY }
+    : resolveTimefitAxConnection();
   const input = { requestId, organizationId, documentId, imageUrls };
   let response;
   try {
-    response = registry ? await fetchRegistryReceipt(base, process.env.TIMEFIT_AX_TRANSPORT_KEY, {
+    response = registry ? await fetchRegistryReceipt(baseUrl, transportKey, {
       payload: input, timeout,
-    }) : await fetch(base + '/api/timefit/v1/receipt-sessions', {
+    }) : await fetch(`${baseUrl}/api/timefit/v1/receipt-sessions`, {
       method: 'POST', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', 'X-Timefit-Ax-Key': process.env.TIMEFIT_AX_TRANSPORT_KEY },
+      headers: { 'Content-Type': 'application/json', 'X-Timefit-Ax-Key': transportKey },
       body: JSON.stringify(input),
       signal: AbortSignal.timeout(timeout),
     });
