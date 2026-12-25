@@ -294,3 +294,76 @@ test('SQLite bounds simultaneous analysis and preserves an uncertain model respo
     assert.equal(calls, 1);
   });
 });
+
+test('rotating origin proof is read-only, encrypted and requires a real receipt worker', async () => {
+  const { fetchRegistryReceipt, probeRegistryReceipt } = await import('./receipt-envelope.mjs');
+  const origin = 'https://receipt-1.ngrok-free.app';
+  let analyzed = 0;
+  await withServer(async () => {
+    analyzed++;
+    return { extraction: { merchantName: 'private receipt' }, provider: 'openai_image', model: 'fixture' };
+  }, async base => {
+    const calls = [];
+    const send = async (url, options) => {
+      assert.equal(options.redirect, 'error');
+      const path = new URL(url).pathname;
+      const response = await fetch(base + path, options);
+      const wire = await response.clone().text();
+      const logged = JSON.stringify([options, path, wire]);
+      for (const privateText of [key, validBody.requestId, validBody.imageUrls[0], 'private receipt']) {
+        assert.equal(logged.includes(privateText), false);
+      }
+      calls.push({ path, options, wire, status: response.status });
+      return response;
+    };
+    assert.equal(await probeRegistryReceipt(origin, key, send), true);
+    assert.deepEqual(calls.map(c => c.status), [401, 404]);
+    assert.equal(await probeRegistryReceipt(origin, key + 'wrong', send), false);
+    assert.equal(analyzed, 0);
+    const post = await fetchRegistryReceipt(origin, key, { payload: validBody, fetchImpl: send });
+    assert.equal((await post.json()).extraction.merchantName, 'private receipt');
+    const submitted = calls.at(-1);
+    const lookup = await fetchRegistryReceipt(origin, key, { lookup: true, payload: { requestId: validBody.requestId }, fetchImpl: send });
+    assert.equal((await lookup.json()).requestId, validBody.requestId);
+    // Repeating a captured envelope is not a legitimate authenticated retry.
+    assert.equal((await fetch(base + submitted.path, submitted.options)).status, 401);
+    assert.equal(analyzed, 1);
+    for (const patch of [{ 'X-Timefit-Ax-Origin': 'https://changed.ngrok.app' }, { 'X-Timefit-Ax-Key': key }]) {
+      const res = await fetch(base + submitted.path, { ...submitted.options, headers: { ...submitted.options.headers, ...patch } });
+      assert.equal(res.status, 401);
+    }
+    // A different request cannot accept a prior valid response.
+    await assert.rejects(fetchRegistryReceipt(origin, key, {
+      payload: validBody, fetchImpl: async () => new Response(submitted.wire, { status: submitted.status }),
+    }));
+    assert.equal(analyzed, 1);
+  });
+});
+
+test('an untrusted gateway cannot spoof the proof, response status or an expired submission', async t => {
+  const { createReceiptReceiver, fetchRegistryReceipt, probeRegistryReceipt } = await import('./receipt-envelope.mjs');
+  const origin = 'https://receipt-2.ngrok.app';
+  let requested = 0;
+  assert.equal(await probeRegistryReceipt(origin, key, async () =>
+    Response.json({ state: 'FAILED', errorCode: 'not_found' }, { status: ++requested === 1 ? 401 : 404 })), false);
+  const now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => now);
+  const receive = createReceiptReceiver(key);
+  await assert.rejects(fetchRegistryReceipt(origin, key, { payload: validBody, fetchImpl: async (url, options) => {
+    const headers = Object.fromEntries(new Headers(options.headers));
+    const req = { method: 'POST', url: new URL(url).pathname, headers };
+    const encrypted = JSON.parse(options.body);
+    const open = () => receive(req, encrypted);
+    clock.mock.mockImplementation(() => now + 31000);
+    assert.throws(open);
+    clock.mock.mockImplementation(() => now - 6000);
+    assert.throws(open);
+    clock.mock.mockImplementation(() => now);
+    assert.throws(() => receive({ ...req, url: req.url + '/' }, encrypted));
+    assert.throws(() => receive({ ...req, headers: { ...headers, 'x-timefit-ax-origin': 'https://other.ngrok.app' } }, encrypted));
+    assert.throws(() => receive(req, { sealed: encrypted.sealed + '!' }));
+    const request = open();
+    assert.deepEqual(request.payload, validBody);
+    return Response.json(request.reply(503, { state: 'FAILED' }), { status: 200 });
+  } }));
+});

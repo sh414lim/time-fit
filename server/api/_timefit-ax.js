@@ -1,5 +1,7 @@
 import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { fetchRegistryReceipt } from '../../services/timefit-ax/receipt-envelope.mjs';
+import { registryConfigured, resolveReceiptRegistry } from './_receipt-registry.js';
 import { serviceHeaders } from './_finance-server.js';
 import { validateReceiptExtraction } from './_receipt-llm.js';
 
@@ -46,9 +48,14 @@ export function axBaseUrl({ value = process.env.TIMEFIT_AX_URL, nodeEnv = proces
   return url.toString().replace(/\/$/, '');
 }
 
-export const resolveTimefitAxUrl = () => axBaseUrl();
+export function timefitAxRouteMode(env = process.env) {
+  return env.TIMEFIT_AX_RECEIPT_CONNECTION !== undefined ? 'static' : (env.TIMEFIT_AX_ROUTE_MODE ?? 'static');
+}
+
+export const resolveTimefitAxUrl = () => resolveTimefitAxConnection().baseUrl;
 
 export function resolveTimefitAxConnection(env = process.env, nodeEnv = env.NODE_ENV) {
+  if (timefitAxRouteMode(env) !== 'static') throw new Error('timefit_ax_static_route_disabled');
   if (env.TIMEFIT_AX_RECEIPT_CONNECTION === undefined) {
     return {
       baseUrl: axBaseUrl({ value: env.TIMEFIT_AX_URL ?? '', allowedHosts: env.TIMEFIT_AX_ALLOWED_HOSTS ?? '', nodeEnv }),
@@ -100,6 +107,7 @@ export function axTimeout(value = process.env.TIMEFIT_AX_REQUEST_TIMEOUT_MS) {
 }
 
 export function timefitAxConfigured(env = process.env) {
+  if (timefitAxRouteMode(env) !== 'static') return registryConfigured(env);
   if (env.TIMEFIT_AX_RECEIPT_CONNECTION === undefined) {
     return Boolean(env.TIMEFIT_AX_URL && env.TIMEFIT_AX_ALLOWED_HOSTS && env.TIMEFIT_AX_TRANSPORT_KEY?.length >= 32);
   }
@@ -128,7 +136,7 @@ function absoluteSignedUrl(value) {
 export async function createTimefitAxSignedUrl(storagePath, expiresIn = 600) {
   const response = await fetch(`${process.env.SUPABASE_URL}/storage/v1/object/sign/${STORAGE_BUCKET}/${encodedStoragePath(storagePath)}`, {
     method: 'POST',
-    headers: serviceHeaders(),
+    headers: serviceHeaders(), redirect: 'error',
     body: JSON.stringify({ expiresIn }),
   });
   const payload = await response.json().catch(() => ({}));
@@ -212,19 +220,24 @@ async function readAxPayload(response) {
 export async function extractReceiptWithTimefitAx({ organizationId, documentId, runId, requestId: suppliedRequestId, storagePaths }) {
   if (!timefitAxConfigured()) throw new Error('timefit_ax_not_configured');
   if (!Array.isArray(storagePaths) || !storagePaths.length || storagePaths.length > 20) throw new Error('timefit_ax_images_invalid');
-  const { baseUrl, transportKey } = resolveTimefitAxConnection();
   const imageUrls = [];
   for (const storagePath of storagePaths) imageUrls.push(await createTimefitAxSignedUrl(storagePath));
   const requestId = normalizedRequestId(suppliedRequestId || `receipt:${documentId}:${runId}`, documentId);
-  const url = `${baseUrl}/api/timefit/v1/receipt-sessions`;
   const timeout = axTimeout();
   const durable = process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1';
+  const registry = timefitAxRouteMode() === 'registry';
+  const { baseUrl, transportKey } = registry
+    ? { baseUrl: await resolveReceiptRegistry(), transportKey: process.env.TIMEFIT_AX_TRANSPORT_KEY }
+    : resolveTimefitAxConnection();
+  const input = { requestId, organizationId, documentId, imageUrls };
   let response;
   try {
-    response = await fetch(url, {
+    response = registry ? await fetchRegistryReceipt(baseUrl, transportKey, {
+      payload: input, timeout,
+    }) : await fetch(`${baseUrl}/api/timefit/v1/receipt-sessions`, {
       method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json', 'X-Timefit-Ax-Key': transportKey },
-      body: JSON.stringify({ requestId, organizationId, documentId, imageUrls }),
+      body: JSON.stringify(input),
       signal: AbortSignal.timeout(timeout),
     });
   } catch (error) {
