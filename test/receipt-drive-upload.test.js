@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { receiptDriveDestination } from '../supabase/functions/upload-receipt-drive/folder.mjs';
 
 const read = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -10,9 +11,23 @@ test('영수증 원본은 인증된 Google Drive 함수로 업로드된다', asy
   assert.match(source, /timefit_user_memberships/);
   assert.match(source, /www\.googleapis\.com\/upload\/drive\/v3\/files/);
   assert.match(source, /webViewLink/);
-  assert.match(source, /GOOGLE_DRIVE_FOLDER_ID/);
+  assert.match(source, /receiptDriveDestination/);
   assert.match(source, /GOOGLE_DRIVE_REFRESH_TOKEN/);
   assert.match(source, /supportsAllDrives=true/);
+});
+
+test('Drive folders are scoped to the receipt organization', () => {
+  const settings = {
+    GOOGLE_DRIVE_RECEIPT_ORG_FOLDERS: '{"qa":"QA_backup_folder_123"}',
+    GOOGLE_DRIVE_BUTTER_VILLA_FOLDER_ID: 'butter-villa-folder',
+    GOOGLE_DRIVE_FOLDER_ID: 'legacy-default',
+  };
+  const env = name => settings[name];
+  assert.deepEqual(receiptDriveDestination('qa', '검수 사업장', env), { folderId: 'QA_backup_folder_123', isButterVilla: false });
+  assert.equal(receiptDriveDestination('other', '검수 사업장', env).folderId, 'legacy-default');
+  assert.equal(receiptDriveDestination('butter', '버터빌라', env).folderId, 'butter-villa-folder');
+  settings.GOOGLE_DRIVE_RECEIPT_ORG_FOLDERS = '{"qa":""}';
+  assert.throws(() => receiptDriveDestination('qa', '검수 사업장', env), /folder_config_invalid/);
 });
 
 test('관리자와 직원 영수증 UI는 원본 등록 후 분석·지출·검토 처리를 시작한다', async () => {

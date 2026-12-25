@@ -190,3 +190,43 @@ test('a dedicated fixed connection keeps dispatch and saved-result lookup on its
   assert.deepEqual(await checkSavedReceipt(requestId, { env: options }), { ok: true, code: 'SAVED_RECEIPT_FOUND' });
   assert.deepEqual(calls, ['GET', 'GET', 'POST', 'GET']);
 });
+
+test('the receipt-only registry follows a rotated staging URL with the dedicated key', async () => {
+  const { createReceiptReceiver } = await import('../services/timefit-ax/receipt-envelope.mjs');
+  const key = 'dedicated-fixture-key-'.repeat(3);
+  const qa = {
+    ...env, VERCEL_ENV: 'preview', TIMEFIT_AX_REGISTRY_ENVIRONMENT: 'staging',
+    TIMEFIT_AX_RECEIPT_ROUTE_MODE: 'registry', TIMEFIT_AX_RECEIPT_REGISTRY_SUFFIX: 'trycloudflare.com',
+    TIMEFIT_AX_RECEIPT_CONNECTION: JSON.stringify({ origin: 'https://old.tailfixture.ts.net', transportKey: key }),
+  };
+  const accept = createReceiptReceiver(key);
+  const requestId = 'receipt:qa-doc:existing-run';
+  const visits = [];
+  let host = 'first.trycloudflare.com';
+  const fetchImpl = async (url, options) => {
+    assert.equal(options.method, 'GET');
+    if (url === env.SUPABASE_URL + '/rest/v1/timefit_receipt_endpoints?environment=eq.staging&select=environment,base_url') {
+      return Response.json([{ environment: 'staging', base_url: 'https://' + host }]);
+    }
+    visits.push(new URL(url).hostname);
+    assert.equal(options.headers['X-TimeFit-Ax-Key'], undefined);
+    if (!options.headers['X-Timefit-Ax-Envelope']) return new Response(null, { status: 401 });
+    const { payload, reply } = accept({
+      method: options.method, url: new URL(url).pathname, headers: Object.fromEntries(new Headers(options.headers)),
+    });
+    if (payload.requestId === requestId) return Response.json(reply(200, { requestId, state: 'SUCCEEDED', extraction: {} }));
+    return Response.json(reply(404, { state: 'FAILED', errorCode: 'not_found' }), { status: 404 });
+  };
+  assert.deepEqual(await checkSavedReceipt(requestId, { env: qa, fetchImpl }), { ok: true, code: 'SAVED_RECEIPT_FOUND' });
+  host = 'second.trycloudflare.com';
+  assert.deepEqual(await checkSavedReceipt(requestId, { env: qa, fetchImpl }), { ok: true, code: 'SAVED_RECEIPT_FOUND' });
+  assert.deepEqual(visits, [...Array(3).fill('first.trycloudflare.com'), ...Array(3).fill(host)]);
+
+  const prod = { ...qa, VERCEL_ENV: 'production', TIMEFIT_AX_REGISTRY_ENVIRONMENT: 'production' };
+  assert.equal(registryConfigured(prod), false);
+  assert.equal(registryConfigured({ ...prod, TIMEFIT_AX_RECEIPT_REGISTRY_SUFFIX: 'tailfixture.ts.net' }), true);
+  assert.equal(registryConfigured({ ...qa, TIMEFIT_AX_RECEIPT_CONNECTION: undefined }), false);
+  host = 'unapproved.other-tailnet.ts.net';
+  await assert.rejects(resolveReceiptRegistry(qa, fetchImpl), /registry_unavailable/);
+  assert.equal(visits.length, 6);
+});

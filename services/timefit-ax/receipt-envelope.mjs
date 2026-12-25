@@ -10,10 +10,25 @@ const AGE_MS = 30_000;
 const fail = () => { throw new Error('receipt_envelope_invalid'); };
 const randomId = () => randomBytes(16).toString('hex');
 
-// Keep the origin grammar strictly within the AX registry publication contract.
+const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+const legacyOrigin = new RegExp('^https://' + label + '\\.(?:ngrok-free\\.app|ngrok\\.app)$');
+const receiptOrigin = new RegExp('^https://' + label + '\\.(trycloudflare\\.com|' + label + '\\.ts\\.net)$');
+
+export function validLegacyRegistryOrigin(origin) {
+  return typeof origin === 'string' && legacyOrigin.exec(origin)?.[0] === origin;
+}
+
+function receiptSuffix(origin) {
+  const match = typeof origin === 'string' ? receiptOrigin.exec(origin) : null;
+  return match && match[0] === origin ? match[1] : undefined;
+}
+
+export function validDedicatedReceiptOrigin(origin, suffix) {
+  return typeof suffix === 'string' && receiptSuffix(origin) === suffix;
+}
+
 export function validRegistryOrigin(origin) {
-  return typeof origin === 'string' &&
-    /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:ngrok-free\.app|ngrok\.app)$/.test(origin);
+  return validLegacyRegistryOrigin(origin) || Boolean(receiptSuffix(origin));
 }
 
 function keyFor(key, direction) {

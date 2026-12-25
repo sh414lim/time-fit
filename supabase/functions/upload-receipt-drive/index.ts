@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4'
+import { receiptDriveDestination } from './folder.mjs'
 
 const headers = {
   'Access-Control-Allow-Origin': '*',
@@ -88,8 +89,7 @@ Deno.serve(async request => {
 
     const { data: organization } = await admin.from('timefit_user_organizations').select('name').eq('id', organizationId).maybeSingle()
     const organizationName = String(organization?.name || '').trim()
-    const isButterVilla = /버터\s*빌라|butter\s*villa/i.test(organizationName)
-    const folderId = (isButterVilla ? Deno.env.get('GOOGLE_DRIVE_BUTTER_VILLA_FOLDER_ID') : '') || Deno.env.get('GOOGLE_DRIVE_FOLDER_ID') || ''
+    const { folderId, isButterVilla } = receiptDriveDestination(organizationId, organizationName, name => Deno.env.get(name))
     if (!folderId) throw new Error('google_drive_folder_missing')
     const accessToken = await googleAccessToken()
     const quotaProject = Deno.env.get('GOOGLE_DRIVE_QUOTA_PROJECT_ID') || Deno.env.get('GOOGLE_CLOUD_PROJECT_ID') || ''

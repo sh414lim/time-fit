@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { fetchRegistryReceipt } from '../../services/timefit-ax/receipt-envelope.mjs';
-import { registryConfigured, resolveReceiptRegistry } from './_receipt-registry.js';
+import { receiptRegistryKey, registryConfigured, resolveReceiptRegistry } from './_receipt-registry.js';
 import { serviceHeaders } from './_finance-server.js';
 import { validateReceiptExtraction } from './_receipt-llm.js';
 
@@ -49,6 +49,7 @@ export function axBaseUrl({ value = process.env.TIMEFIT_AX_URL, nodeEnv = proces
 }
 
 export function timefitAxRouteMode(env = process.env) {
+  if (env.TIMEFIT_AX_RECEIPT_ROUTE_MODE === 'registry') return 'registry';
   return env.TIMEFIT_AX_RECEIPT_CONNECTION !== undefined ? 'static' : (env.TIMEFIT_AX_ROUTE_MODE ?? 'static');
 }
 
@@ -227,7 +228,7 @@ export async function extractReceiptWithTimefitAx({ organizationId, documentId, 
   const durable = process.env.TIMEFIT_AX_DURABLE_RECEIPTS === '1';
   const registry = timefitAxRouteMode() === 'registry';
   const { baseUrl, transportKey } = registry
-    ? { baseUrl: await resolveReceiptRegistry(), transportKey: process.env.TIMEFIT_AX_TRANSPORT_KEY }
+    ? { baseUrl: await resolveReceiptRegistry(), transportKey: receiptRegistryKey() }
     : resolveTimefitAxConnection();
   const input = { requestId, organizationId, documentId, imageUrls };
   let response;
