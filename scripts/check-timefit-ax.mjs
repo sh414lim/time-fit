@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { fetchRegistryReceipt } from '../services/timefit-ax/receipt-envelope.mjs';
-import { resolveReceiptRegistry } from '../server/api/_receipt-registry.js';
+import { receiptRegistryKey, resolveReceiptRegistry } from '../server/api/_receipt-registry.js';
 import { resolveTimefitAxConnection, timefitAxRouteMode } from '../server/api/_timefit-ax.js';
 
 function fixedReceiptGet(baseUrl, requestId, headers, fetchImpl) {
@@ -16,7 +16,7 @@ export async function checkTimefitAx({ env = process.env, fetchImpl = fetch } = 
       await resolveReceiptRegistry(env, fetchImpl);
       return { ok: true, code: 'TRANSPORT_OK', message: 'DB 주소와 영수증 서버 인증을 확인했습니다. 실제 영수증은 분석하지 않았습니다.' };
     } catch {
-      return { ok: false, code: 'REGISTRY_UNAVAILABLE', message: 'DB 주소의 유효 시간과 영수증 서버 인증을 확인하세요.' };
+      return { ok: false, code: 'REGISTRY_UNAVAILABLE', message: 'DB에 등록된 HTTPS 주소와 영수증 서버 인증을 확인하세요.' };
     }
   }
   let connection;
@@ -57,7 +57,7 @@ export async function checkSavedReceipt(requestId, { env = process.env, fetchImp
     let response;
     if (timefitAxRouteMode(env) === 'registry') {
       const baseUrl = await resolveReceiptRegistry(env, fetchImpl);
-      response = await fetchRegistryReceipt(baseUrl, env.TIMEFIT_AX_TRANSPORT_KEY, {
+      response = await fetchRegistryReceipt(baseUrl, receiptRegistryKey(env), {
         lookup: true, payload: { requestId }, fetchImpl,
       });
     } else {
